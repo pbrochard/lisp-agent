@@ -557,21 +557,6 @@ name and DESCRIPTION to say which call came back."
               description)
       (fenced (or lines (list "(no output)")))))))
 
-(defun grey-multiline (string)
-  "Like GREY, but with the colour restarted on each line. rlwrap (which
-agent-run.sh pipes the REPL through) mishandles a colour reset that lands
-past a line boundary, rendering the line in the terminal's default white, so
-a span must never straddle a newline."
-  (let ((start 0) (len (length string)))
-    (with-output-to-string (out)
-      (loop
-        (let ((newline (position #\Newline string :start start)))
-          (write-string (grey (subseq string start (or newline len))) out)
-          (unless newline (return))
-          (write-char #\Newline out)
-          (setf start (1+ newline))
-          (when (>= start len) (return)))))))
-
 (defun subagent-spawning-tool-p (name)
   "This CLI build calls it \"Agent\", older and other builds \"Task\"; match
 either so subagents do not silently stop being named if it changes back."
@@ -621,15 +606,13 @@ some other kind. Many thinking deltas arrive genuinely empty."
 
 ;;; --- stream printer -------------------------------------------------------
 ;;; The state MAKE-STREAM-PRINTER threads between events (SP-STATE), and the
-;;; primitives that read and write it: SGR repair, whole-line buffering, and
-;;; blank-line spacing. Kept out of MAKE-STREAM-PRINTER so its body reads as
-;;; behaviour rather than buffer bookkeeping.
+;;; primitives that read and write it: SGR repair and blank-line spacing.
+;;; Kept out of MAKE-STREAM-PRINTER so its body reads as behaviour rather
+;;; than buffer bookkeeping.
 
 (defstruct (sp-state (:constructor make-sp-state) (:conc-name sp-))
   (trailing-newlines 2)          ; 0 = mid-line, 1 = one newline, 2 = blank line ready
   (pending-bracket "")            ; an SGR sequence that could still complete
-  (pending-line "")               ; a line held back until its newline arrives
-  (pending-line-grey nil)
   (subagent-names (make-hash-table :test #'equal))
   (tool-names (make-hash-table :test #'equal))
   (tool-descriptions (make-hash-table :test #'equal))
@@ -676,40 +659,18 @@ sequence that could still complete across the next chunk."
                    (t (write-char (char full i) out) (incf i))))))))
 
 (defun sp-print-grey-line (state line)
-  "LINE greyed and terminated, written as one string: a line put out in
-pieces is a line rlwrap redraws between them."
-  (let ((break (string #\Newline)))
-    (sp-write state (concatenate 'string (grey-multiline line) break) (concatenate 'string line break))))
+  "LINE greyed and terminated."
+  (sp-write state (format nil "~a~%" (grey line)) (format nil "~a~%" line)))
 
-(defun sp-render-streamed (str grey)
-  (if grey (grey-multiline str) str))
-
-(defun sp-flush-pending-line (state)
-  (unless (zerop (length (sp-pending-line state)))
-    (let ((line (concatenate 'string (sp-pending-line state) (string #\Newline))))
-      (sp-write state (sp-render-streamed line (sp-pending-line-grey state)) line))
-    (setf (sp-pending-line state) "")))
-
-(defun sp-write-whole-lines (state str grey)
-  "Write STR up to its last newline and hold the rest back until the newline
-ending it arrives. rlwrap takes any unfinished line for a prompt and redraws
-it on every write; a line written whole is never redrawn."
-  (unless (eq grey (sp-pending-line-grey state)) (sp-flush-pending-line state))
-  (setf (sp-pending-line-grey state) grey)
-  (let* ((buffered (concatenate 'string (sp-pending-line state) str))
-         (line-end (position #\Newline buffered :from-end t)))
-    (when line-end
-      (let ((whole-lines (subseq buffered 0 (1+ line-end))))
-        (sp-write state (sp-render-streamed whole-lines grey) whole-lines)))
-    (setf (sp-pending-line state) (if line-end (subseq buffered (1+ line-end)) buffered))))
+(defun sp-write-streamed (state str grey)
+  (sp-write state (if grey (grey str) str) str))
 
 (defun sp-flush-text (state)
-  "Put out what the text stream still holds back: an SGR sequence that can no
-longer complete, then the unfinished line."
-  (setf (sp-pending-line state)
-        (concatenate 'string (sp-pending-line state) (sp-pending-bracket state))
-        (sp-pending-bracket state) "")
-  (sp-flush-pending-line state))
+  "Put out an SGR sequence the text stream held back that can no longer
+complete."
+  (let ((bracket (sp-pending-bracket state)))
+    (setf (sp-pending-bracket state) "")
+    (sp-write state bracket bracket)))
 
 (defun sp-remember-call (state block)
   (setf (gethash (gethash "id" block) (sp-tool-names state)) (gethash "name" block)
@@ -720,8 +681,8 @@ longer complete, then the unfinished line."
 renders a stream_event live: grey for thinking, plain for the reply text, and
 -- with *VERBOSE* on -- a grey line per tool call and per tool result. Exactly
 one blank line separates each transition into a text block. FLUSH-REMAINING-OUTPUT
-runs once CALL-CLAUDE returns, to release a final unterminated line the CLI's
-stream ended without closing."
+runs once CALL-CLAUDE returns, to release a colour sequence the CLI's stream
+ended in the middle of."
   (let ((state (make-sp-state)))
     (labels ((out (rendered plain)
                (sp-write state rendered plain))
@@ -739,7 +700,7 @@ stream ended without closing."
                                  (sp-restore-sgr state raw))))))
                  (when (and clean (plusp (length clean)))
                    (unless (thinking-delta-p d) (setf (sp-streamed-p state) t))
-                   (sp-write-whole-lines state clean (thinking-delta-p d))
+                   (sp-write-streamed state clean (thinking-delta-p d))
                    (setf (sp-last-trace-p state) nil)
                    (finish-output))))
              (trace-line (line)
@@ -1086,7 +1047,7 @@ rate-limit payload of its own, hence *LAST-RATE-LIMIT*."
         (format t "~&~a~%" (strip-terminal-control-chars text))
         (let ((windows (format-windows *last-rate-limit*)))
           (when (plusp (length windows))
-            (format t "~&~a" (grey-multiline windows))))
+            (format t "~&~a" (grey windows))))
         (when context (format t "~&~a~%" (grey context)))
 		(format t "~&~a ~a:~a~%" SEP (grey (recorded-agent-name)) (grey *model*))))))
 
