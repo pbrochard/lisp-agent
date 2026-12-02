@@ -654,11 +654,11 @@ underline of a heading made of the reply's last line."
 ;;; --- rvi: the vi loop ----------------------------------------------------------
 
 (defun edit-session-log ()
-  "Open the log in vi on its last line, in insert mode. True when vi was left
+  "Open the log in vi on its last line, in command mode. True when vi was left
 normally, NIL on :cq. -n: no swap file, so an interrupted session leaves no
 recovery prompt behind."
   (zerop (sb-ext:process-exit-code
-          (sb-ext:run-program *editor* (list "-n" "+" "-c" "startinsert" (namestring *session-log*))
+          (sb-ext:run-program *editor* (list "-n" "+" (namestring *session-log*))
                               :output t :input t :search t))))
 
 (defun prompt-in-slot ()
