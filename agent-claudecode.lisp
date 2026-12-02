@@ -679,8 +679,9 @@ complete."
 (defun make-stream-printer ()
   "Return (values ON-EVENT FLUSH-REMAINING-OUTPUT) for CALL-CLAUDE. ON-EVENT
 renders a stream_event live: grey for thinking, plain for the reply text, and
--- with *VERBOSE* on -- a grey line per tool call and per tool result. Exactly
-one blank line separates each transition into a text block. FLUSH-REMAINING-OUTPUT
+-- with *VERBOSE* on -- a grey line per tool call and per tool result. Each
+text block opens with *SECTION-SEP*, one blank line on either side, so the
+reply stands apart from the thinking before it. FLUSH-REMAINING-OUTPUT
 runs once CALL-CLAUDE returns, to release a colour sequence the CLI's stream
 ended in the middle of."
   (let ((state (make-sp-state)))
@@ -688,6 +689,9 @@ ended in the middle of."
                (sp-write state rendered plain))
              (blank-line ()
                (sp-ensure-blank-line state))
+             (section-sep ()
+               (let ((line (format nil "~a~%" *section-sep*)))
+                 (out line line)))
              (flush-text! ()
                (sp-flush-text state))
              (delta (d)
@@ -784,6 +788,7 @@ ended in the middle of."
                (let ((type (gethash "type" inner)))
                  (cond
                   ((text-block-start-p inner) (flush-text!) (blank-line)
+                   (section-sep) (blank-line)
                    (setf (sp-last-trace-p state) nil) (finish-output))
                   ((equal type "content_block_stop") (flush-text!)
                    (finish-output))
@@ -1080,7 +1085,6 @@ rate-limit payload of its own, hence *LAST-RATE-LIMIT*."
                               (obj "role" "assistant" "content" (strip-terminal-control-chars text)))))
       (let ((context-usage (fetch-context-usage)))
         (sb-thread:with-mutex (*output-lock*)
-          (format t "~&~%")
           (apply #'print-run-footer *model* (usage-lines cost rate-limit usage context-usage))))
       (set-status STATUS-OK))))
 
