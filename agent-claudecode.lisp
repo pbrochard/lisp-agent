@@ -551,7 +551,7 @@ name and DESCRIPTION to say which call came back."
   (let ((lines (history-lines (tool-result-text block) *tool-history-result-width*)))
     (append-tool-history
      (tool-history-entry
-      (format nil "`~a` ~@[*~a* ~]**~a** ⤶ ~:[result~;failed~]~@[ — ~a~]"
+      (format nil "`~a` ~@[*~a* ~]**~a** <- ~:[result~;failed~]~@[ — ~a~]"
               (tool-history-time) subagent-name tool-name
               (json-true-p (gethash "is_error" block))
               description)
@@ -599,7 +599,7 @@ some other kind. Many thinking deltas arrive genuinely empty."
 
 (defun init-trace-line (event)
   (let ((tools (gethash "tools" event)))
-    (format nil "  ⚙ init~@[ · model ~a~]~@[ · cwd ~a~]~@[ · ~a tools~]"
+    (format nil "  * init~@[ · model ~a~]~@[ · cwd ~a~]~@[ · ~a tools~]"
             (gethash "model" event)
             (gethash "cwd" event)
             (and (vectorp tools) (length tools)))))
@@ -721,7 +721,7 @@ ended in the middle of."
                    (flush-text!)
                    (blank-line)
                    (sp-print-grey-line state
-                    (format nil "  ⤷ [~a] ~a" name clean))
+                    (format nil "  > [~a] ~a" name clean))
                    (setf (sp-last-trace-p state) nil)
                    (finish-output))))
              (tool-use (name block)
@@ -729,7 +729,7 @@ ended in the middle of."
                (record-tool-use name block)
                (when *verbose*
                  (trace-line
-                  (format nil "  ⚒ ~@[[~a] ~]~a" name
+                  (format nil "  -> ~@[[~a] ~]~a" name
                           (format-tool-use block)))))
              (tool-result (name block)
                (let ((tool-name
@@ -746,7 +746,7 @@ ended in the middle of."
                           (one-line (tool-result-text block)
                            *verbose-result-width*)))
                      (trace-line
-                      (format nil "  ⤶ ~@[[~a] ~]~a~:[~; failed~]: ~a" name
+                      (format nil "  <- ~@[[~a] ~]~a~:[~; failed~]: ~a" name
                               tool-name
                               (json-true-p (gethash "is_error" block))
                               (if (zerop (length text))

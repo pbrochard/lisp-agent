@@ -58,6 +58,10 @@ RUN chown -R user:user /agent
 # Switch to non-root user
 USER user
 
+# Without a UTF-8 locale vim falls back to latin1 and shows multibyte
+# characters (⚙, —, é) as ~Z~Y-style control escapes.
+ENV LANG=C.UTF-8
+
 # Keep memory.json inside a mountable directory so it survives the container.
 ENV AGENT_MEMORY=/agent/data/memory.json
 RUN mkdir -p /agent/data
