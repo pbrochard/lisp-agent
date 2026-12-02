@@ -85,11 +85,7 @@ what a turn cost. NIL until a call is made.")
            (agent-loop
             (append (recall) (list (obj "role" "user" "content" prompt))))))))
     (format t "~&______~&~%~a~%" (gethash "content" (car (last history))))
-    (let ((tokens (openai-utils:format-usage-tokens *last-usage*)))
-      (when tokens (format t "~&~a~%" (grey tokens))))
-    (let ((timing (format-timing (recorded-agent-name))))
-      (when timing (format t "~&~a~%" (grey timing))))
-    (format t "~&~a ~a:~a~%" sep (grey (recorded-agent-name)) (grey *model*))
+    (print-run-footer *model* (openai-utils:format-usage-tokens *last-usage*))
     (set-status status-ok)))
 
 (defun use ()

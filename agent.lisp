@@ -109,9 +109,7 @@ DATE is accepted so (usage) is uniform across agents and ignored."
                    (append (recall)
                            (list (obj "role" "user" "content" prompt)))))))
     (format t "~&______~&~%~a~%" (gethash "content" (car (last history))))
-    (let ((tokens (openai-utils:format-usage-tokens *last-usage*)))
-      (when tokens (format t "~&~a~%" (grey tokens))))
-    (format t "~&~a ~a:~a~%" SEP (grey (recorded-agent-name)) (grey *model*))
+    (print-run-footer *model* (openai-utils:format-usage-tokens *last-usage*))
 	(set-status STATUS-OK)))
 
 (defun use ()

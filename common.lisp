@@ -2,7 +2,7 @@
   (:use :cl :utils :cl-ansi-text :uiop)
   (:export #:SYSTEM-PROMPT #:*CURRENT-RUN-FN* #:*current-model* #:*MEMORY-FILE* #:*SYSTEM-MESSAGE* #:SEP #:PRINT-SEP #:RECALL
 		   #:REMEMBER #:FORGET-MEM #:FORGET-ALL #:BASH #:CD #:LS #:SET-STATUS #:STATUS-THINKING #:STATUS-OK #:print-model-ids #:model-id
-		   #:RVI #:*SESSION-LOG* #:GET-PROMPT #:EP #:RP #:P #:ENP #:NP #:R #:HELP #:REMEMBER-AGENT #:RECALL-AGENT #:USE-RECORDED-AGENT #:RECORDED-AGENT-NAME #:TIMINGS)
+		   #:RVI #:*SESSION-LOG* #:GET-PROMPT #:EP #:RP #:P #:ENP #:NP #:R #:HELP #:REMEMBER-AGENT #:RECALL-AGENT #:USE-RECORDED-AGENT #:RECORDED-AGENT-NAME #:TIMINGS #:PRINT-RUN-FOOTER)
   (:nicknames :c :co))
 
 (in-package :common)
@@ -401,6 +401,13 @@ SET-STATUS."
                  (subseq name 6)
                  name))))
     (short (if (recall-agent) (package-name (recall-agent)) default))))
+
+;;; Run footer
+(defun print-run-footer (model &rest usage-lines)
+  "Close a RUN: USAGE-LINES and its timing as secondary notes, then the
+separator naming the agent and MODEL."
+  (print-secondary (append usage-lines (list (format-timing (recorded-agent-name)))))
+  (format t "~&~a ~a:~a~%" SEP (grey (recorded-agent-name)) (grey model)))
 
 (defun set-status (status)
   (with-open-file (out "/agent/data/status" :direction :output :if-exists :supersede)

@@ -156,11 +156,7 @@ balance to add the way the OpenAI-compatible agents do. DATE is accepted so
            (agent-loop
             (append (recall) (list (obj "role" "user" "content" prompt))))))))
     (format t "~&______~&~%~a~%" (final-text (car (last history))))
-    (let ((tokens (format-claude-tokens *last-usage*)))
-      (when tokens (format t "~&~a~%" (grey tokens))))
-    (let ((timing (format-timing (recorded-agent-name))))
-      (when timing (format t "~&~a~%" (grey timing))))
-    (format t "~&~a ~a:~a~%" sep (grey (recorded-agent-name)) (grey *model*))
+    (print-run-footer *model* (format-claude-tokens *last-usage*))
     (set-status status-ok)))
 
 (defun use ()

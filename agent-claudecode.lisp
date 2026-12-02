@@ -984,14 +984,11 @@ replaces."
               (format-count window)
               (format-count (max 0 (- window total)))))))
 
-(defun format-usage (cost rate-limit usage context-usage)
-  (let ((tokens (format-tokens usage))
-        (context (format-context context-usage)))
-    (with-output-to-string (s)
-      (write-string (format-windows rate-limit) s)
-      (when tokens (format s "~a~%" tokens))
-      (when context (format s "~a~%" context))
-      (format s "Cost: $~,4f this session" (or cost 0)))))
+(defun usage-lines (cost rate-limit usage context-usage)
+  (append (uiop:split-string (format-windows rate-limit) :separator '(#\Newline))
+          (list (format-tokens usage)
+                (format-context context-usage)
+                (format nil "Cost: $~,4f this session" (or cost 0)))))
 
 ;;; --- authentication preflight -------------------------------------------
 ;;; The CLI owns the OAuth session; this only reads it back so a dead one
@@ -1083,10 +1080,8 @@ rate-limit payload of its own, hence *LAST-RATE-LIMIT*."
                               (obj "role" "assistant" "content" (strip-terminal-control-chars text)))))
       (let ((context-usage (fetch-context-usage)))
         (sb-thread:with-mutex (*output-lock*)
-          (format t "~&~%~a~%" (grey (format-usage cost rate-limit usage context-usage)))
-          (let ((timing (format-timing (recorded-agent-name))))
-            (when timing (format t "~&~a~%" (grey timing))))
-          (format t "~&~a ~a:~a~%" SEP (grey (recorded-agent-name)) (grey *model*))))
+          (format t "~&~%")
+          (apply #'print-run-footer *model* (usage-lines cost rate-limit usage context-usage))))
       (set-status STATUS-OK))))
 
 (defun use ()

@@ -150,11 +150,7 @@ agents and ignored."
                      (obj "role" "user" "parts"
                       (vector (obj "text" prompt))))))))))
     (format t "~&______~&~%~a~%" (final-text (car (last history))))
-    (let ((tokens (format-gemini-tokens *last-usage*)))
-      (when tokens (format t "~&~a~%" (grey tokens))))
-    (let ((timing (format-timing (recorded-agent-name))))
-      (when timing (format t "~&~a~%" (grey timing))))
-    (format t "~&~a ~a:~a~%" sep (grey (recorded-agent-name)) (grey *model*))
+    (print-run-footer *model* (format-gemini-tokens *last-usage*))
     (set-status status-ok)))
 
 (defun use ()

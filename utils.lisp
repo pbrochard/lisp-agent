@@ -2,7 +2,7 @@
   (:use :cl :cl-ansi-text :sb-thread)
   (:export #:grey #:obj #:hash-table-keys #:hash-table-values #:obj-to-string #:lisp-eval #:run-lisp-eval-tool #:lisp-eval-tool-name #:lisp-eval-tool-description #:lisp-eval-tool-parameters #:replace-all #:ref #:remove-prefix #:round-to-1-decimal #:format-count
            #:with-timing #:format-timing #:reset-timings #:report-timings
-           #:plain-text #:make-log-tee-stream #:flush-log-tee-stream))
+           #:plain-text #:make-log-tee-stream #:flush-log-tee-stream #:print-secondary))
 
 (in-package :utils)
 
@@ -346,3 +346,43 @@ the log gets next starts on its own line."
 
 (defmethod sb-gray:stream-force-output ((stream log-tee-stream))
   (force-output (tee-terminal stream)))
+
+;;; --- secondary notes ----------------------------------------------------------
+;;; What is grey on the terminal (usage, timing) is secondary. The session log
+;;; is read rendered as markdown, so there it becomes small italic print, kept
+;;; in a paragraph of its own so it neither merges with the answer above nor
+;;; with the separator line below.
+
+(defparameter *markdown-specials* "\\`*_<>[]$~#|")
+
+(defun escape-markdown (string)
+  (with-output-to-string (out)
+    (loop for ch across string
+          do (when (find ch *markdown-specials*) (write-char #\\ out))
+             (write-char ch out))))
+
+(defun markdown-small-print (lines)
+  "LINES as one markdown paragraph of small italic print, one line each:
+<small> lowers it, and the italics still mark it where HTML is not rendered."
+  (format nil "~%~{<small>*~a*</small>~^\\~%~}~%~%"
+          (mapcar #'escape-markdown lines)))
+
+(defun write-terminal-only (stream string)
+  (write-string string (tee-terminal stream)))
+
+(defun write-log-only (stream string)
+  (flush-log-tee-stream stream)
+  (write-log-line stream string))
+
+(defun print-secondary (lines &optional (stream *standard-output*))
+  "LINES, NILs and blanks skipped, in grey on the terminal and as small
+italic markdown in the session log when STREAM copies to it."
+  (let ((lines (remove-if (lambda (line) (zerop (length line)))
+                          (mapcar (lambda (line) (string-trim " " (or line ""))) lines))))
+    (when lines
+      (fresh-line stream)
+      (let ((grey-lines (format nil "~{~a~%~}" (mapcar #'grey lines))))
+        (if (typep stream 'log-tee-stream)
+            (progn (write-terminal-only stream grey-lines)
+                   (write-log-only stream (markdown-small-print lines)))
+            (write-string grey-lines stream))))))
