@@ -1,7 +1,8 @@
 (defpackage :utils
   (:use :cl :cl-ansi-text :sb-thread)
   (:export #:grey #:obj #:hash-table-keys #:hash-table-values #:obj-to-string #:lisp-eval #:run-lisp-eval-tool #:lisp-eval-tool-name #:lisp-eval-tool-description #:lisp-eval-tool-parameters #:replace-all #:ref #:remove-prefix #:round-to-1-decimal #:format-count
-           #:with-timing #:format-timing #:reset-timings #:report-timings))
+           #:with-timing #:format-timing #:reset-timings #:report-timings
+           #:plain-text #:make-log-tee-stream #:flush-log-tee-stream))
 
 (in-package :utils)
 
@@ -257,3 +258,91 @@ since a reporting problem must never keep SBCL from exiting."
       (finish-output))))
 
 (pushnew #'report-timings-at-exit sb-ext:*exit-hooks*)
+
+;;; --- plain text ---------------------------------------------------------
+;;; What a terminal shows, minus everything only a terminal understands:
+;;; colours, cursor moves, titles. For files read in an editor, where an
+;;; escape sequence is noise rather than colour.
+
+(defun escape-sequence-end (string start)
+  "The index just past the escape sequence whose ESC is at START: a CSI
+\(ESC [ ... final byte), an OSC (ESC ] ... BEL or ESC \\), or ESC plus one
+character. The end of STRING when the sequence is cut short."
+  (let ((len (length string))
+        (introducer (and (< (1+ start) (length string)) (char string (1+ start)))))
+    (case introducer
+      (#\[ (let ((final (position-if (lambda (ch) (char<= #\@ ch #\~)) string :start (+ start 2))))
+             (if final (1+ final) len)))
+      (#\] (let ((bel (position (code-char 7) string :start (+ start 2)))
+                 (st (search (coerce '(#\Escape #\\) 'string) string :start2 (+ start 2))))
+             (cond ((and bel (or (null st) (< bel st))) (1+ bel))
+                   (st (+ st 2))
+                   (t len))))
+      ((nil) len)
+      (t (+ start 2)))))
+
+(defun control-char-p (ch)
+  "A character a terminal acts on instead of showing; tab and newline are
+kept since they are layout, not control."
+  (let ((code (char-code ch)))
+    (and (not (member ch '(#\Tab #\Newline)))
+         (or (< code 32) (= code 127)))))
+
+(defun plain-text (string)
+  "STRING without its escape sequences and control characters."
+  (if (notany #'control-char-p string)
+      string
+      (with-output-to-string (out)
+        (loop with i = 0
+              while (< i (length string))
+              do (let ((ch (char string i)))
+                   (cond ((char= ch #\Escape) (setf i (escape-sequence-end string i)))
+                         ((control-char-p ch) (incf i))
+                         (t (write-char ch out) (incf i))))))))
+
+;;; --- log tee stream ---------------------------------------------------------
+;;; An output stream that shows everything on the terminal as it comes and
+;;; copies it, as plain text, to a log file. The log is written a whole line
+;;; at a time: an escape sequence is never split across two writes, and a
+;;; `tail -F` of the log sees the text live, a line behind the terminal.
+
+(defclass log-tee-stream (sb-gray:fundamental-character-output-stream)
+  ((terminal :initarg :terminal :reader tee-terminal)
+   (log :initarg :log :reader tee-log)
+   (line :initform (make-string-output-stream) :reader tee-line)))
+
+(defun make-log-tee-stream (terminal log)
+  (make-instance 'log-tee-stream :terminal terminal :log log))
+
+(defun write-log-line (stream line)
+  (write-string (plain-text line) (tee-log stream))
+  (finish-output (tee-log stream)))
+
+(defun flush-log-tee-stream (stream)
+  "Copy the unfinished last line to the log, ended with a newline so what
+the log gets next starts on its own line."
+  (let ((rest (get-output-stream-string (tee-line stream))))
+    (when (plusp (length rest))
+      (write-log-line stream (format nil "~a~%" rest)))))
+
+(defmethod sb-gray:stream-write-char ((stream log-tee-stream) ch)
+  (write-char ch (tee-terminal stream))
+  (write-char ch (tee-line stream))
+  (when (char= ch #\Newline)
+    (write-log-line stream (get-output-stream-string (tee-line stream))))
+  ch)
+
+(defmethod sb-gray:stream-write-string ((stream log-tee-stream) string &optional (start 0) end)
+  (loop for i from start below (or end (length string))
+        do (sb-gray:stream-write-char stream (char string i)))
+  string)
+
+;; The terminal knows its column; the log does not need one.
+(defmethod sb-gray:stream-line-column ((stream log-tee-stream))
+  (sb-kernel:charpos (tee-terminal stream)))
+
+(defmethod sb-gray:stream-finish-output ((stream log-tee-stream))
+  (finish-output (tee-terminal stream)))
+
+(defmethod sb-gray:stream-force-output ((stream log-tee-stream))
+  (force-output (tee-terminal stream)))

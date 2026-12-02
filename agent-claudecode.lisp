@@ -896,6 +896,13 @@ block: an error, or a slash command the CLI answered locally."
       (format nil "~{~a~^~%~%~}" answer-parts)
       (and result (gethash "result" result))))
 
+(defun stop-abandoned-cli (process)
+  "Terminate the CLI when its turn is left before it ended, e.g. on Ctrl-C.
+RUN-PROGRAM puts it in a process group of its own, so the terminal's SIGINT
+never reaches it and it would otherwise run on unseen."
+  (when (sb-ext:process-alive-p process)
+    (sb-ext:process-kill process sb-unix:sigterm)))
+
 (defun call-claude (prompt on-event)
   "Run the claude CLI on PROMPT, calling ON-EVENT with each parsed JSON event
 as it arrives, so the caller can render the turn while it is still working.
@@ -912,22 +919,27 @@ context-usage)."
          (rate-limit nil)
          (context-usage nil))
     (sb-thread:make-thread (lambda () (drain-stderr process)) :name "claude-stderr")
-    (loop for line = (read-line (sb-ext:process-output process) nil nil)
-          while line
-          unless (zerop (length line))
-            do (ignore-errors
-                 (let* ((event (shasht:read-json line))
-                        (type (gethash "type" event)))
-                   (funcall on-event event)
-                   (setf answer-parts (append answer-parts (answer-texts event)))
-                   (cond
-                     ((equal type "rate_limit_event")
-                      (setf rate-limit (gethash "rate_limit_info" event)))
-                     ((equal type "result") (setf result event)))
-                   ;; Only a "/context" reply carries this, straight from the
-                   ;; CLI's own accounting -- the model-facing events never do.
-                   (let ((cu (gethash "context_usage" event)))
-                     (when cu (setf context-usage cu))))))
+    (let ((finished nil))
+      (unwind-protect
+           (progn
+             (loop for line = (read-line (sb-ext:process-output process) nil nil)
+                   while line
+                   unless (zerop (length line))
+                     do (ignore-errors
+                          (let* ((event (shasht:read-json line))
+                                 (type (gethash "type" event)))
+                            (funcall on-event event)
+                            (setf answer-parts (append answer-parts (answer-texts event)))
+                            (cond
+                              ((equal type "rate_limit_event")
+                               (setf rate-limit (gethash "rate_limit_info" event)))
+                              ((equal type "result") (setf result event)))
+                            ;; Only a "/context" reply carries this, straight from the
+                            ;; CLI's own accounting -- the model-facing events never do.
+                            (let ((cu (gethash "context_usage" event)))
+                              (when cu (setf context-usage cu))))))
+             (setf finished t))
+        (unless finished (stop-abandoned-cli process))))
     (sb-ext:process-wait process)
     (values (answer-text answer-parts result)
             (gethash "session_id" result)

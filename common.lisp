@@ -2,7 +2,7 @@
   (:use :cl :utils :cl-ansi-text :uiop)
   (:export #:SYSTEM-PROMPT #:*CURRENT-RUN-FN* #:*current-model* #:*MEMORY-FILE* #:*SYSTEM-MESSAGE* #:SEP #:PRINT-SEP #:RECALL
 		   #:REMEMBER #:FORGET-MEM #:FORGET-ALL #:BASH #:CD #:LS #:SET-STATUS #:STATUS-THINKING #:STATUS-OK #:print-model-ids #:model-id
-		   #:GET-PROMPT #:EP #:RP #:P #:ENP #:NP #:R #:HELP #:REMEMBER-AGENT #:RECALL-AGENT #:USE-RECORDED-AGENT #:RECORDED-AGENT-NAME #:TIMINGS)
+		   #:RVI #:*SESSION-LOG* #:GET-PROMPT #:EP #:RP #:P #:ENP #:NP #:R #:HELP #:REMEMBER-AGENT #:RECALL-AGENT #:USE-RECORDED-AGENT #:RECORDED-AGENT-NAME #:TIMINGS)
   (:nicknames :c :co))
 
 (in-package :common)
@@ -130,7 +130,8 @@ says which agent it came up on. Returns the package now current."
      ("rp"   . "run the pending prompt as it stands")
      ("p"    . "edit the prompt, then run it (type `!no!` in the prompt to prevent running)")
      ("np"   . "edit a fresh prompt, then run it")
-     ("r"    . "alias of np"))
+     ("r"    . "alias of np")
+     ("rvi"  . "write prompts in vi under the session log: :wq runs, :q skips, :cq or !q leaves"))
     ("Models"
      ("model" . "list this agent's models, numbered, or switch to model N: (model 3)")
      ("llm"   . "list this agent's models with full details"))
@@ -279,10 +280,96 @@ agent-claudecode's own session file alongside its memory."
   (sb-ext:run-program "/bin/ls" '("-p") :output t :input nil :search nil)
   (getcwd))
 
+;;; --- session log -----------------------------------------------------------
+;;; Every RUN goes to one log: a marker line, the prompt under it, then
+;;; what the run printed, as plain text. RVI is a loop around that file: you
+;;; write the next prompt under the last marker in vi, its run is appended,
+;;; and vi opens again. run.sh moves data/ aside on exit, so each container
+;;; session starts a fresh log.
+
+(defparameter *session-log*
+  (pathname (or (uiop:getenv "AGENT_SESSION_LOG") "/agent/data/session.md")))
+
+(defparameter *prompt-marker*
+  ">>>>>>>>>> prompt -- :wq run | :q skip | :cq or !q leave")
+
+(defparameter *leave-command* "!q")
+
+(defun read-session-log ()
+  (if (probe-file *session-log*)
+      (uiop:read-file-string *session-log* :external-format :utf-8)
+      ""))
+
+(defun write-session-log (content &key (if-exists :append))
+  (with-open-file (out *session-log* :direction :output :external-format :utf-8
+                                     :if-exists if-exists :if-does-not-exist :create)
+    (write-string content out)))
+
+(defun last-marker-end (content)
+  "The index just past the newline ending the last marker line of CONTENT,
+or NIL when it has none. Only a whole line counts as a marker."
+  (let* ((marker-line (format nil "~a~%" *prompt-marker*))
+         (after-newline (search (format nil "~%~a" marker-line) content :from-end t)))
+    (cond (after-newline (+ after-newline 1 (length marker-line)))
+          ((uiop:string-prefix-p marker-line content) (length marker-line)))))
+
+(defun blank-p (string)
+  (zerop (length (string-trim '(#\Space #\Tab #\Newline #\Return) string))))
+
+(defun log-separation (content)
+  "What to write after CONTENT so a new entry stands apart: nothing for an
+empty log, otherwise enough newlines to leave one blank line."
+  (cond ((zerop (length content)) "")
+        ((char/= (char content (1- (length content))) #\Newline) (format nil "~%~%"))
+        (t (format nil "~%"))))
+
+(defun empty-prompt-slot ()
+  "Drop whatever is under the last marker, leaving the empty slot."
+  (let ((content (read-session-log)))
+    (write-session-log (format nil "~a~%" (subseq content 0 (last-marker-end content)))
+                       :if-exists :supersede)))
+
+(defun open-prompt-slot ()
+  "Leave the log ending with a marker line then one empty line, the slot
+the next prompt is typed in. The last marker is reused while nothing was
+written under it, so skipped prompts don't pile markers up."
+  (let* ((content (read-session-log))
+         (marker-end (last-marker-end content))
+         (tail (and marker-end (subseq content marker-end))))
+    (cond ((or (null marker-end) (not (blank-p tail)))
+           (write-session-log (format nil "~a~a~%~%" (log-separation content) *prompt-marker*)))
+          ((string/= tail (string #\Newline))
+           (empty-prompt-slot)))))
+
+(defun log-prompt (prompt)
+  "Write PROMPT, typed at the REPL, in the prompt slot, as if typed in RVI."
+  (open-prompt-slot)
+  (let ((content (read-session-log)))
+    (write-session-log (format nil "~a~a~%" (subseq content 0 (1- (length content))) prompt)
+                       :if-exists :supersede)))
+
+(defun log-note (note)
+  "Append NOTE to the log on its own line, and show it on the terminal."
+  (format t "~&~a~%" (grey note))
+  (write-session-log (format nil "~a~%" note)))
+
+(defun call-with-session-log (thunk)
+  "Call THUNK with *STANDARD-OUTPUT* also copied, as plain text, to the end
+of the session log."
+  (with-open-file (log *session-log* :direction :output :external-format :utf-8
+                                     :if-exists :append :if-does-not-exist :create)
+    (let ((tee (make-log-tee-stream *standard-output* log)))
+      (unwind-protect
+           (let ((*standard-output* tee)) (funcall thunk))
+        (flush-log-tee-stream tee)))))
+
 ;;; Generic run
-(defun run (prompt)
+(defun run (prompt &key (log-prompt t))
+  "Send PROMPT to the current agent, logging the exchange. LOG-PROMPT NIL is
+for RVI, whose prompt is already in the log, written there in vi."
   (print-prompt prompt)
-  (funcall *current-run-fn* prompt))
+  (when log-prompt (log-prompt prompt))
+  (call-with-session-log (lambda () (funcall *current-run-fn* prompt))))
 
 (defun memo ()
   (run "Write down in the /agent/data/knowledge.md file what you have learned so far to share it with other IA. Acknowledge and output nothing else."))
@@ -374,6 +461,51 @@ SET-STATUS."
 
 (defalias np edit-run-new-prompt)
 (defalias r edit-run-new-prompt)
+
+;;; --- rvi: the vi loop ----------------------------------------------------------
+
+(defun edit-session-log ()
+  "Open the log in vi on its last line, in insert mode. True when vi was left
+normally, NIL on :cq. -n: no swap file, so an interrupted session leaves no
+recovery prompt behind."
+  (zerop (sb-ext:process-exit-code
+          (sb-ext:run-program *editor* (list "-n" "+" "-c" "startinsert" (namestring *session-log*))
+                              :output t :input t :search t))))
+
+(defun prompt-in-slot ()
+  "The text under the last marker of the log, trimmed, or \"\" when the
+marker is gone."
+  (let* ((content (read-session-log))
+         (marker-end (last-marker-end content)))
+    (if marker-end
+        (string-trim '(#\Space #\Tab #\Newline #\Return) (subseq content marker-end))
+        "")))
+
+(defun run-from-vi (prompt)
+  "RUN PROMPT, logging an error or a Ctrl-C instead of entering the
+debugger, so the vi loop goes on either way."
+  (handler-case (run prompt :log-prompt nil)
+    (sb-sys:interactive-interrupt ()
+      (set-status STATUS-OK)
+      (log-note "[interrupted]"))
+    (error (e)
+      (set-status STATUS-OK)
+      (log-note (format nil "[error] ~a" e)))))
+
+(defun rvi ()
+  "Write prompts in vi, under the last marker of the session log: :wq runs
+the prompt and opens vi again on its output, an empty prompt just opens vi
+again, :cq or a prompt of !q leaves."
+  (loop
+    (open-prompt-slot)
+    (unless (edit-session-log) (return))
+    (let ((prompt (prompt-in-slot)))
+      (cond ((string= prompt *leave-command*) (empty-prompt-slot) (return))
+            ((blank-p prompt))
+            ((search CANCEL-MARKER prompt)
+             (log-note (format nil "[cancelled: prompt contains ~a]" CANCEL-MARKER)))
+            (t (run-from-vi prompt)))))
+  (values))
 
 
 ;;; --- model pickers -----------------------------------------------------
