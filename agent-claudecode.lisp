@@ -821,10 +821,11 @@ CLI's raw progress output bypass sanitization entirely."
              (format *error-output* "[error] ~a~%" (strip-terminal-control-chars line))
              (finish-output *error-output*))))
 
-(defun claude-cli-args (prompt session-id)
+(defun claude-cli-args (prompt session-id &key persist)
   "The CLI invocation for PROMPT. stream-json is the only output format that
 reports rate_limit_event lines alongside the result, and partial messages are
-what break a reply into deltas we can render as they arrive."
+what break a reply into deltas we can render as they arrive. Unless PERSIST,
+the exchange is left out of the session's saved history."
   (append (list "-p" prompt
                 "--output-format" "stream-json"
                 "--include-partial-messages"
@@ -838,6 +839,7 @@ what break a reply into deltas we can render as they arrive."
                 ;; subagent finishes.
                 "--forward-subagent-text")
           (when *effort* (list "--effort" *effort*))
+          (unless persist (list "--no-session-persistence"))
           (when session-id (list "--resume" session-id))))
 
 (defun answer-texts (event)
@@ -869,13 +871,14 @@ never reaches it and it would otherwise run on unseen."
   (when (sb-ext:process-alive-p process)
     (sb-ext:process-kill process sb-unix:sigterm)))
 
-(defun call-claude (prompt on-event)
+(defun call-claude (prompt on-event &key persist)
   "Run the claude CLI on PROMPT, calling ON-EVENT with each parsed JSON event
 as it arrives, so the caller can render the turn while it is still working.
+Only a PERSIST call is saved to the session the next turn resumes.
 Returns (values answer-text session-id total-cost-usd rate-limit-info usage
 context-usage)."
   (let* ((session-id (read-session-id))
-         (args (claude-cli-args prompt session-id))
+         (args (claude-cli-args prompt session-id :persist persist))
          (process (sb-ext:run-program *claude-bin* args
                                        :output :stream :error :stream
                                        :external-format '(:utf-8 :replacement #\?)
@@ -1066,7 +1069,7 @@ rate-limit payload of its own, hence *LAST-RATE-LIMIT*."
   (multiple-value-bind (on-event flush-remaining-output) (make-stream-printer)
     (multiple-value-bind (text session-id cost rate-limit usage)
         (with-timing ((recorded-agent-name))
-            (call-claude prompt on-event))
+            (call-claude prompt on-event :persist t))
       (funcall flush-remaining-output)
       (unless session-id
         ;; The CLI answered without a session id: it failed before the model
