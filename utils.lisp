@@ -3,6 +3,7 @@
   (:export #:grey #:obj #:hash-table-keys #:hash-table-values #:obj-to-string #:lisp-eval #:run-lisp-eval-tool #:lisp-eval-tool-name #:lisp-eval-tool-description #:lisp-eval-tool-parameters #:replace-all #:ref #:remove-prefix #:round-to-1-decimal #:format-count
            #:with-timing #:format-timing #:reset-timings #:report-timings
            #:plain-text #:make-log-tee-stream #:flush-log-tee-stream #:print-secondary
+           #:begin-log-fence #:end-log-fence
            #:*timezone* #:find-timezone #:display-timezone))
 
 (in-package :utils)
@@ -335,12 +336,25 @@ kept since they are layout, not control."
 (defclass log-tee-stream (sb-gray:fundamental-character-output-stream)
   ((terminal :initarg :terminal :reader tee-terminal)
    (log :initarg :log :reader tee-log)
-   (line :initform (make-string-output-stream) :reader tee-line)))
+   (line :initform (make-string-output-stream) :reader tee-line)
+   (fence :initform nil :accessor tee-fence)))
 
 (defun make-log-tee-stream (terminal log)
   (make-instance 'log-tee-stream :terminal terminal :log log))
 
+(defparameter *log-fence* "`````"
+  "The line opening and closing a fenced block in the log. Output streams in,
+so its longest run of backticks is not known when the fence opens: this one
+is longer than markdown's own fences.")
+
+(defun write-fence-line (stream)
+  (write-string (format nil "~a~%" *log-fence*) (tee-log stream))
+  (finish-output (tee-log stream)))
+
 (defun write-log-line (stream line)
+  (when (eq (tee-fence stream) :wanted)
+    (setf (tee-fence stream) :open)
+    (write-fence-line stream))
   (write-string (plain-text line) (tee-log stream))
   (finish-output (tee-log stream)))
 
@@ -372,6 +386,25 @@ the log gets next starts on its own line."
 
 (defmethod sb-gray:stream-force-output ((stream log-tee-stream))
   (force-output (tee-terminal stream)))
+
+;;; --- log fences -------------------------------------------------------------
+;;; Lisp output copied to the log goes in a fenced block, or the rendered
+;;; markdown mashes its lines together. The fence opens on the first line
+;;; written after BEGIN-LOG-FENCE, so output-less code leaves no empty block.
+
+(defun begin-log-fence (stream)
+  "Copy what STREAM writes next to its log inside a fenced block."
+  (when (and (typep stream 'log-tee-stream) (null (tee-fence stream)))
+    (flush-log-tee-stream stream)
+    (setf (tee-fence stream) :wanted)))
+
+(defun end-log-fence (stream)
+  "Close the block BEGIN-LOG-FENCE opened, if anything was written in it."
+  (when (typep stream 'log-tee-stream)
+    (flush-log-tee-stream stream)
+    (when (eq (tee-fence stream) :open)
+      (write-fence-line stream))
+    (setf (tee-fence stream) nil)))
 
 ;;; --- secondary notes ----------------------------------------------------------
 ;;; What is grey on the terminal (usage, timing) is secondary. The session log
