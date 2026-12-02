@@ -312,6 +312,10 @@ agent-claudecode's own session file alongside its memory."
 (defparameter *prompt-marker*
   ">>>>>>>>>> prompt -- :wq run | :q skip | :cq or !q leave")
 
+(defparameter *prompt-header-prefix* "########## "
+  "What the header line above each marker starts with, so it stands out and
+is easy to search for in session.md.")
+
 (defparameter *leave-command* "!q")
 
 (defun read-session-log ()
@@ -361,7 +365,8 @@ or NIL for an agent without an effort setting."
 (defun prompt-header ()
   "The line written above a marker: when the slot was opened, and the agent,
 model and effort the prompt will run with."
-  (format nil "~a ~a:~a~@[ ~a~]"
+  (format nil "~a~a ~a:~a~@[ ~a~]"
+          *prompt-header-prefix*
           (local-time:format-timestring nil (local-time:now)
                                         :format '((:year 4) #\- (:month 2) #\- (:day 2) #\Space
                                                   (:hour 2) #\: (:min 2))
@@ -369,8 +374,9 @@ model and effort the prompt will run with."
           (recorded-agent-name) *current-model* (recorded-agent-effort)))
 
 (defun prompt-header-p (line)
-  "True when LINE starts the way PROMPT-HEADER does, YYYY-MM-DD HH:MM."
-  (let ((shape "0000-00-00 00:00 "))
+  "True when LINE starts the way PROMPT-HEADER does: the header prefix, then
+YYYY-MM-DD HH:MM."
+  (let ((shape (format nil "~a0000-00-00 00:00 " *prompt-header-prefix*)))
     (and (>= (length line) (length shape))
          (string= shape (map 'string (lambda (c) (if (digit-char-p c) #\0 c))
                              (subseq line 0 (length shape)))))))
