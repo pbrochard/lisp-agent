@@ -349,11 +349,11 @@ the log gets next starts on its own line."
 
 ;;; --- secondary notes ----------------------------------------------------------
 ;;; What is grey on the terminal (usage, timing) is secondary. The session log
-;;; is read rendered as markdown, so there it becomes small italic print, kept
-;;; in a paragraph of its own so it neither merges with the answer above nor
-;;; with the separator line below.
+;;; is read both raw in vi and rendered as markdown, so there it becomes a
+;;; blockquote: a light "> " prefix in vi, muted grey once rendered, kept apart
+;;; so it neither merges with the answer above nor with the separator below.
 
-(defparameter *markdown-specials* "\\`*_<>[]$~#|")
+(defparameter *markdown-specials* "\\`*_<>[]~#|")
 
 (defun escape-markdown (string)
   (with-output-to-string (out)
@@ -361,10 +361,10 @@ the log gets next starts on its own line."
           do (when (find ch *markdown-specials*) (write-char #\\ out))
              (write-char ch out))))
 
-(defun markdown-small-print (lines)
-  "LINES as one markdown paragraph of small italic print, one line each:
-<small> lowers it, and the italics still mark it where HTML is not rendered."
-  (format nil "~%~{<small>*~a*</small>~^\\~%~}~%~%"
+(defun markdown-quote (lines)
+  "LINES as one markdown blockquote, one line each: two trailing spaces break
+the line, invisible in vi where a trailing backslash is not."
+  (format nil "~%~{> ~a~^  ~%~}~%~%"
           (mapcar #'escape-markdown lines)))
 
 (defun write-terminal-only (stream string)
@@ -375,8 +375,8 @@ the log gets next starts on its own line."
   (write-log-line stream string))
 
 (defun print-secondary (lines &optional (stream *standard-output*))
-  "LINES, NILs and blanks skipped, in grey on the terminal and as small
-italic markdown in the session log when STREAM copies to it."
+  "LINES, NILs and blanks skipped, in grey on the terminal and as a
+markdown blockquote in the session log when STREAM copies to it."
   (let ((lines (remove-if (lambda (line) (zerop (length line)))
                           (mapcar (lambda (line) (string-trim " " (or line ""))) lines))))
     (when lines
@@ -384,5 +384,5 @@ italic markdown in the session log when STREAM copies to it."
       (let ((grey-lines (format nil "~{~a~%~}" (mapcar #'grey lines))))
         (if (typep stream 'log-tee-stream)
             (progn (write-terminal-only stream grey-lines)
-                   (write-log-only stream (markdown-small-print lines)))
+                   (write-log-only stream (markdown-quote lines)))
             (write-string grey-lines stream))))))
