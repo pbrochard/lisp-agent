@@ -2,7 +2,8 @@
   (:use :cl :cl-ansi-text :sb-thread)
   (:export #:grey #:obj #:hash-table-keys #:hash-table-values #:obj-to-string #:lisp-eval #:run-lisp-eval-tool #:lisp-eval-tool-name #:lisp-eval-tool-description #:lisp-eval-tool-parameters #:replace-all #:ref #:remove-prefix #:round-to-1-decimal #:format-count
            #:with-timing #:format-timing #:reset-timings #:report-timings
-           #:plain-text #:make-log-tee-stream #:flush-log-tee-stream #:print-secondary))
+           #:plain-text #:make-log-tee-stream #:flush-log-tee-stream #:print-secondary
+           #:*timezone* #:find-timezone #:display-timezone))
 
 (in-package :utils)
 
@@ -19,6 +20,31 @@ almost everywhere truecolor might silently fail."
     (with-output-to-string (s)
       (with-color ("#808080" :stream s)
         (write-string string s)))))
+
+;;; --- local time -------------------------------------------------------
+;;; The container runs in UTC; times shown to the user are in *TIMEZONE*.
+
+(defparameter *timezone* "Europe/Paris"
+  "IANA zone the times shown to the user are rendered in, resolved against
+local-time's bundled zoneinfo. A fixed UTC offset would be wrong half the
+year anywhere that keeps DST.")
+
+(defparameter *timezone-repository-loaded* nil)
+
+(defun load-timezone-repository-once ()
+  "local-time answers NIL for every zone name until its repository is read,
+rather than complaining, so read it on first use -- it costs ~50ms."
+  (unless *timezone-repository-loaded*
+    (local-time:reread-timezone-repository)
+    (setf *timezone-repository-loaded* t)))
+
+(defun find-timezone (name)
+  "The local-time timezone object for IANA NAME, or NIL if there is no such zone."
+  (load-timezone-repository-once)
+  (ignore-errors (local-time:find-timezone-by-location-name name)))
+
+(defun display-timezone ()
+  (or (find-timezone *timezone*) local-time:+utc-zone+))
 
 ;;; --- tiny JSON helpers -------------------------------------------------
 ;;; shasht reads JSON objects as hash tables; OBJ builds them going out.

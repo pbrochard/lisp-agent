@@ -112,28 +112,6 @@ locally by the CLI and carries no rate-limit payload of its own.")
 (defparameter *verbose* t
   "Whether every tool the CLI runs is echoed as it happens. See SET-VERBOSE.")
 
-(defparameter *timezone* "Europe/Paris"
-  "IANA zone the rate-limit reset times are rendered in, resolved against
-local-time's bundled zoneinfo. A fixed UTC offset would be wrong half the
-year anywhere that keeps DST.")
-
-(defparameter *timezone-repository-loaded* nil)
-
-(defun load-timezone-repository-once ()
-  "local-time answers NIL for every zone name until its repository is read,
-rather than complaining, so read it on first use -- it costs ~50ms."
-  (unless *timezone-repository-loaded*
-    (local-time:reread-timezone-repository)
-    (setf *timezone-repository-loaded* t)))
-
-(defun find-timezone (name)
-  "The local-time timezone object for IANA NAME, or NIL if there is no such zone."
-  (load-timezone-repository-once)
-  (ignore-errors (local-time:find-timezone-by-location-name name)))
-
-(defun display-timezone ()
-  (or (find-timezone *timezone*) local-time:+utc-zone+))
-
 (defconstant MEMORY-FILE "/agent/data/memory-claudecode.json")
 (defconstant SESSION-FILE "/agent/data/session-claudecode.txt")
 (defconstant TOOLS-FILE "/agent/data/claudecode-tools.md")
@@ -1141,7 +1119,7 @@ rate-limit payload of its own, hence *LAST-RATE-LIMIT*."
   (or *effort* "default"))
 
 (defun set-timezone (name)
-  "Set the timezone usage reset times are shown in, e.g.
+  "Set the timezone prompt headers and usage reset times are shown in, e.g.
 \(set-timezone \"Asia/Tokyo\"). Unknown names are rejected rather than stored,
 since rendering would silently fall back to UTC later on."
   (if (find-timezone name)

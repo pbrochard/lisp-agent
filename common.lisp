@@ -88,6 +88,21 @@ takes a nickname too, so a file hand-edited to \"cc\" still resolves."
                                (read-line in nil ""))))
         (and (plusp (length name)) (find-package name))))))
 
+(defun recorded-agent-name (&optional (default "AGENT-CLAUDECODE"))
+  "The name of the agent USE-RECORDED-AGENT would select, as a short
+lower-case label: the package name with its leading AGENT- dropped, so
+AGENT-DEEPSEEK reads as \"deepseek\". Read non-destructively from the same
+source USE-RECORDED-AGENT uses (the agent file), so SET-STATUS can label the
+status with the recorded agent without re-selecting it -- calling
+USE-RECORDED-AGENT here would recurse, since every agent's USE calls
+SET-STATUS."
+  (flet ((short (name)
+           (let ((name (string-downcase name)))
+             (if (and (> (length name) 6) (string= "agent-" name :end2 6))
+                 (subseq name 6)
+                 name))))
+    (short (if (recall-agent) (package-name (recall-agent)) default))))
+
 (defun use-recorded-agent (&optional (default "AGENT-CLAUDECODE"))
   "Select the agent last chosen with USE, falling back to DEFAULT (by name)
 when nothing is recorded or the recorded one is gone. Print the agent
@@ -207,7 +222,7 @@ interface, not an agent's own, and so is left out of its extras.")
 
 (defparameter *agent-command-blurbs*
   '(("EFFORT"        . "list or switch to effort number N: (effort 3)")
-    ("SET-TIMEZONE"  . "zone usage reset times show in: (set-timezone \"Asia/Tokyo\")")
+    ("SET-TIMEZONE"  . "zone prompt headers and usage reset times show in: (set-timezone \"Asia/Tokyo\")")
     ("VERBOSE"       . "toggle the live tool trace")
     ("SET-VERBOSE"   . "turn the live tool trace on or off")
     ("USAGE"       . "report this account's usage: cost, balance or tokens"))
@@ -322,8 +337,11 @@ or NIL when it has none. Only a whole line counts as a marker."
 
 (defun log-separation (content)
   "What to write after CONTENT so a new entry stands apart: nothing for an
-empty log, otherwise enough newlines to leave one blank line."
-  (cond ((zerop (length content)) "")
+empty log or one already ending with a blank line, otherwise enough newlines
+to leave one blank line."
+  (cond ((or (zerop (length content))
+             (uiop:string-suffix-p content (format nil "~%~%")))
+         "")
         ((char/= (char content (1- (length content))) #\Newline) (format nil "~%~%"))
         (t (format nil "~%"))))
 
@@ -333,17 +351,54 @@ empty log, otherwise enough newlines to leave one blank line."
     (write-session-log (format nil "~a~%" (subseq content 0 (last-marker-end content)))
                        :if-exists :supersede)))
 
+(defun recorded-agent-effort ()
+  "The effort of the recorded agent: its *EFFORT*, \"default\" while unset,
+or NIL for an agent without an effort setting."
+  (let* ((package (or (recall-agent) (find-package "AGENT-CLAUDECODE")))
+         (effort (and package (find-symbol "*EFFORT*" package))))
+    (and effort (boundp effort) (or (symbol-value effort) "default"))))
+
+(defun prompt-header ()
+  "The line written above a marker: when the slot was opened, and the agent,
+model and effort the prompt will run with."
+  (format nil "~a ~a:~a~@[ ~a~]"
+          (local-time:format-timestring nil (local-time:now)
+                                        :format '((:year 4) #\- (:month 2) #\- (:day 2) #\Space
+                                                  (:hour 2) #\: (:min 2))
+                                        :timezone (display-timezone))
+          (recorded-agent-name) *current-model* (recorded-agent-effort)))
+
+(defun prompt-header-p (line)
+  "True when LINE starts the way PROMPT-HEADER does, YYYY-MM-DD HH:MM."
+  (let ((shape "0000-00-00 00:00 "))
+    (and (>= (length line) (length shape))
+         (string= shape (map 'string (lambda (c) (if (digit-char-p c) #\0 c))
+                             (subseq line 0 (length shape)))))))
+
+(defun last-entry-start (content marker-end)
+  "Where the entry of the marker ending at MARKER-END starts in CONTENT: at
+its header line, or at the marker itself in a log written before headers."
+  (let* ((marker-start (- marker-end (length *prompt-marker*) 1))
+         (line-end (max 0 (1- marker-start)))
+         (line-start (let ((newline (position #\Newline content :end line-end :from-end t)))
+                       (if newline (1+ newline) 0))))
+    (if (and (plusp marker-start) (prompt-header-p (subseq content line-start line-end)))
+        line-start
+        marker-start)))
+
 (defun open-prompt-slot ()
-  "Leave the log ending with a marker line then one empty line, the slot
-the next prompt is typed in. The last marker is reused while nothing was
-written under it, so skipped prompts don't pile markers up."
+  "Leave the log ending with a header line, a marker line then one empty
+line, the slot the next prompt is typed in. The last entry is reused while
+nothing was written under its marker, so skipped prompts don't pile markers
+up, with its header written again, so it never shows a stale time or model."
   (let* ((content (read-session-log))
          (marker-end (last-marker-end content))
-         (tail (and marker-end (subseq content marker-end))))
-    (cond ((or (null marker-end) (not (blank-p tail)))
-           (write-session-log (format nil "~a~a~%~%" (log-separation content) *prompt-marker*)))
-          ((string/= tail (string #\Newline))
-           (empty-prompt-slot)))))
+         (kept (if (and marker-end (blank-p (subseq content marker-end)))
+                   (subseq content 0 (last-entry-start content marker-end))
+                   content)))
+    (write-session-log (format nil "~a~a~a~%~a~%~%"
+                               kept (log-separation kept) (prompt-header) *prompt-marker*)
+                       :if-exists :supersede)))
 
 (defun log-prompt (prompt)
   "Write PROMPT, typed at the REPL, in the prompt slot, as if typed in RVI."
@@ -389,22 +444,6 @@ for RVI, whose prompt is already in the log, written there in vi."
   (if (not skill)
 	  (learn-from-knowledge)
 	  (learn-from-skill skill)))
-
-;; Status functions
-(defun recorded-agent-name (&optional (default "AGENT-CLAUDECODE"))
-  "The name of the agent USE-RECORDED-AGENT would select, as a short
-lower-case label: the package name with its leading AGENT- dropped, so
-AGENT-DEEPSEEK reads as \"deepseek\". Read non-destructively from the same
-source USE-RECORDED-AGENT uses (the agent file), so SET-STATUS can label the
-status with the recorded agent without re-selecting it -- calling
-USE-RECORDED-AGENT here would recurse, since every agent's USE calls
-SET-STATUS."
-  (flet ((short (name)
-           (let ((name (string-downcase name)))
-             (if (and (> (length name) 6) (string= "agent-" name :end2 6))
-                 (subseq name 6)
-                 name))))
-    (short (if (recall-agent) (package-name (recall-agent)) default))))
 
 ;;; Run footer
 (defun print-run-footer (model &rest usage-lines)
