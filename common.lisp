@@ -578,26 +578,28 @@ underline of a heading made of the reply's last line."
 
 ;;; --- rvi: the vi loop ----------------------------------------------------------
 
-(defun previous-entry-line ()
-  "The line number of the header of the entry before the prompt slot, the
-last prompt and what was said to it, or NIL when the slot is the first entry."
+(defun previous-entry-lines ()
+  "The line numbers of the header and of the marker of the entry before the
+prompt slot, the last prompt and what was said to it, as two values, or NIL
+when the slot is the first entry."
   (let* ((content (read-session-log))
          (slot-marker-end (last-marker-end content))
          (previous-marker-end (and slot-marker-end
                                    (last-marker-end content :end (last-entry-start content slot-marker-end)))))
     (when previous-marker-end
-      (1+ (count #\Newline content :end (last-entry-start content previous-marker-end))))))
+      (values (1+ (count #\Newline content :end (last-entry-start content previous-marker-end)))
+              (count #\Newline content :end previous-marker-end)))))
 
 (defun editor-position-arguments ()
   "Vi arguments scrolling the last prompt to the top of the screen, so its
-whole reply is read from the start, with the cursor left in the prompt slot
-when it shows on the same screen. Without a last prompt, the slot.
-The cursor and the top line are set together, the cursor 'scrolloff' lines
-below the top: alone on the top line, vim would scroll the top back up."
-  (let ((line (previous-entry-line)))
-    (if line
-        (list "-c" (format nil "call winrestview({'topline': ~d, 'lnum': min([~:*~d + &scrolloff, line('$')])})" line)
-              "-c" "if line('w$') == line('$') | call cursor(line('$'), 1) | endif")
+whole reply is read from the start, with the cursor at the start of its marker
+line. Without a last prompt, the slot.
+'scrolloff' is cleared in that window, otherwise vim would scroll the header
+back down to keep lines above the cursor."
+  (multiple-value-bind (header-line marker-line) (previous-entry-lines)
+    (if header-line
+        (list "-c" "setlocal scrolloff=0"
+              "-c" (format nil "call winrestview({'topline': ~d, 'lnum': ~d, 'col': 0})" header-line marker-line))
         (list "+"))))
 
 (defun edit-session-log ()
