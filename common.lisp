@@ -319,7 +319,23 @@ agent-claudecode's own session file alongside its memory."
   (pathname (or (uiop:getenv "AGENT_SESSION_LOG") "/agent/data/session.md")))
 
 (defparameter *prompt-marker*
-  ">>>>>>>>>> prompt -- :wq run | :q skip | :cq or !q leave")
+  "# >>>>>>>>>> prompt -- :wq run | :q skip | :cq or !q leave"
+  "The line the prompt is typed under, a level 1 markdown heading like the
+header above it, so the prompt under it is a paragraph of its own instead of
+the lazy continuation of a blockquote.")
+
+(defparameter *prompt-box-width* 75)
+
+(defun prompt-box-line (left right)
+  (format nil "~c~a~c" left (make-string (- *prompt-box-width* 2) :initial-element #\─) right))
+
+(defparameter *prompt-box-top* (prompt-box-line #\╭ #\╮)
+  "The top of the box drawn around an entry's header, marker and prompt.")
+
+(defparameter *prompt-box-bottom* (prompt-box-line #\╰ #\╯)
+  "The bottom of that box, written when the prompt runs. It only has these
+two lines: a side would push the header and the marker off the start of their
+lines, where they must stay to be markdown headings.")
 
 (defparameter *prompt-header-prefix* "# "
   "What the header line above each marker starts with: a level 1 markdown
@@ -391,20 +407,30 @@ YYYY-MM-DD HH:MM."
          (string= shape (map 'string (lambda (c) (if (digit-char-p c) #\0 c))
                              (subseq line 0 (length shape)))))))
 
+(defun previous-line-start (content start)
+  "Where the line before the one starting at START begins in CONTENT, or
+NIL when that line is the first."
+  (when (plusp start)
+    (let ((newline (position #\Newline content :end (1- start) :from-end t)))
+      (if newline (1+ newline) 0))))
+
+(defun line-at (content start)
+  (subseq content start (or (position #\Newline content :start start) (length content))))
+
 (defun last-entry-start (content marker-end)
   "Where the entry of the marker ending at MARKER-END starts in CONTENT: at
-its header line, or at the marker itself in a log written before headers."
+the top of its box, at its header line in a log written before boxes, or at
+the marker itself in a log written before headers."
   (let* ((marker-start (- marker-end (length *prompt-marker*) 1))
-         (line-end (max 0 (1- marker-start)))
-         (line-start (let ((newline (position #\Newline content :end line-end :from-end t)))
-                       (if newline (1+ newline) 0))))
-    (if (and (plusp marker-start) (prompt-header-p (subseq content line-start line-end)))
-        line-start
-        marker-start)))
+         (header-start (previous-line-start content marker-start))
+         (box-start (and header-start (previous-line-start content header-start))))
+    (cond ((not (and header-start (prompt-header-p (line-at content header-start)))) marker-start)
+          ((and box-start (string= *prompt-box-top* (line-at content box-start))) box-start)
+          (t header-start))))
 
 (defun open-prompt-slot ()
-  "Leave the log ending with a header line, a marker line then one empty
-line, the slot the next prompt is typed in. The last entry is reused while
+  "Leave the log ending with the top of a box, a header line, a marker line
+then one empty line, the slot the next prompt is typed in. The last entry is reused while
 nothing was written under its marker, so skipped prompts don't pile markers
 up, with its header written again, so it never shows a stale time or model."
   (let* ((content (read-session-log))
@@ -412,8 +438,8 @@ up, with its header written again, so it never shows a stale time or model."
          (kept (if (and marker-end (blank-p (subseq content marker-end)))
                    (subseq content 0 (last-entry-start content marker-end))
                    content)))
-    (write-session-log (format nil "~a~a~a~%~a~%~%"
-                               kept (log-separation kept) (prompt-header) *prompt-marker*)
+    (write-session-log (format nil "~a~a~a~%~a~%~a~%~%"
+                               kept (log-separation kept) *prompt-box-top* (prompt-header) *prompt-marker*)
                        :if-exists :supersede)))
 
 (defun log-prompt (prompt)
@@ -422,6 +448,12 @@ up, with its header written again, so it never shows a stale time or model."
   (let ((content (read-session-log)))
     (write-session-log (format nil "~a~a~%" (subseq content 0 (1- (length content))) prompt)
                        :if-exists :supersede)))
+
+(defun close-prompt-box ()
+  "Write the bottom of the box under the prompt, after a blank line, so that
+markdown does not join it to the prompt's last line, and another after it."
+  (let ((content (read-session-log)))
+    (write-session-log (format nil "~a~a~%~%" (log-separation content) *prompt-box-bottom*))))
 
 (defun log-note (note)
   "Append NOTE to the log on its own line, and show it on the terminal."
@@ -497,6 +529,7 @@ in that prompt's entry of the log."
              (run-in-session-log prompt))
       (progn (print-prompt prompt)
              (when log-prompt (log-prompt prompt))
+             (close-prompt-box)
              (call-with-session-log (lambda () (run-in-session-log prompt))))))
 
 (defun memo ()
@@ -589,8 +622,8 @@ last line."
 ;;; --- rvi: the vi loop ----------------------------------------------------------
 
 (defun previous-entry-lines ()
-  "The line numbers of the header and of the marker of the entry before the
-prompt slot, the last prompt and what was said to it, as two values, or NIL
+  "The line numbers of the first line (the top of its box) and of the marker
+of the entry before the prompt slot, the last prompt and what was said to it, as two values, or NIL
 when the slot is the first entry."
   (let* ((content (read-session-log))
          (slot-marker-end (last-marker-end content))
@@ -604,12 +637,12 @@ when the slot is the first entry."
   "Vi arguments scrolling the last prompt to the top of the screen, so its
 whole reply is read from the start, with the cursor at the start of its marker
 line. Without a last prompt, the slot.
-'scrolloff' is cleared in that window, otherwise vim would scroll the header
+'scrolloff' is cleared in that window, otherwise vim would scroll the box top
 back down to keep lines above the cursor."
-  (multiple-value-bind (header-line marker-line) (previous-entry-lines)
-    (if header-line
+  (multiple-value-bind (first-line marker-line) (previous-entry-lines)
+    (if first-line
         (list "-c" "setlocal scrolloff=0"
-              "-c" (format nil "call winrestview({'topline': ~d, 'lnum': ~d, 'col': 0})" header-line marker-line))
+              "-c" (format nil "call winrestview({'topline': ~d, 'lnum': ~d, 'col': 0})" first-line marker-line))
         (list "+"))))
 
 (defun edit-session-log ()
@@ -655,6 +688,7 @@ again, :cq or a prompt of !q leaves."
       (cond ((string= prompt *leave-command*) (empty-prompt-slot) (return))
             ((blank-p prompt))
             ((search CANCEL-MARKER prompt)
+             (close-prompt-box)
              (log-note (format nil "[cancelled: prompt contains ~a]" CANCEL-MARKER)))
             (t (run-from-vi prompt)))))
   (values))

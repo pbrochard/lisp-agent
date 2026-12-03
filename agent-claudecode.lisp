@@ -1071,7 +1071,7 @@ rate-limit payload of its own, hence *LAST-RATE-LIMIT*."
       (set-status STATUS-OK)
       (return-from run nil)))
   (set-status STATUS-THINKING)
-  (format t "~&* * *~&~%")
+  (print-terminal-and-log (format nil "* * *~%~%") "")
   (multiple-value-bind (on-event flush-remaining-output) (make-stream-printer)
     (multiple-value-bind (text session-id cost rate-limit usage)
         (with-timing ((recorded-agent-name))
