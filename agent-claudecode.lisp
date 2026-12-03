@@ -636,9 +636,19 @@ sequence that could still complete across the next chunk."
                     (setf i end))
                    (t (write-char (char full i) out) (incf i))))))))
 
+(defparameter *backquote-lookalike* #\MODIFIER_LETTER_GRAVE_ACCENT
+  "What a trace line shows instead of a backquote.")
+
+(defun without-backquotes (line)
+  "LINE with its backquotes replaced by a lookalike. A trace line is cut at
+any width, so its backquotes come unpaired and would open a code span or a
+fence that runs on through the rest of session.md's markdown highlighting."
+  (substitute *backquote-lookalike* #\` line))
+
 (defun sp-print-grey-line (state line)
-  "LINE greyed and terminated."
-  (sp-write state (format nil "~a~%" (grey line)) (format nil "~a~%" line)))
+  "LINE greyed and terminated, without backquotes."
+  (let ((line (without-backquotes line)))
+    (sp-write state (format nil "~a~%" (grey line)) (format nil "~a~%" line))))
 
 (defun sp-write-streamed (state str grey)
   (sp-write state (if grey (grey str) str) str))
