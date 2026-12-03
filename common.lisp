@@ -330,12 +330,13 @@ the lazy continuation of a blockquote.")
   (format nil "~c~a~c" left (make-string (- *prompt-box-width* 2) :initial-element #\─) right))
 
 (defparameter *prompt-box-top* (prompt-box-line #\╭ #\╮)
-  "The top of the box drawn around an entry's header, marker and prompt.")
+  "The top of the box drawn around an entry's header and marker.")
 
 (defparameter *prompt-box-bottom* (prompt-box-line #\╰ #\╯)
-  "The bottom of that box, written when the prompt runs. It only has these
-two lines: a side would push the header and the marker off the start of their
-lines, where they must stay to be markdown headings.")
+  "The bottom of that box, right under the marker, the prompt coming after it
+and a blank line. It only has these two lines: a side would push the header
+and the marker off the start of their lines, where they must stay to be
+markdown headings.")
 
 (defparameter *prompt-header-prefix* "# "
   "What the header line above each marker starts with: a level 1 markdown
@@ -375,10 +376,29 @@ to leave one blank line."
         ((char/= (char content (1- (length content))) #\Newline) (format nil "~%~%"))
         (t (format nil "~%"))))
 
+(defun prompt-slot-start (content marker-end)
+  "Where the prompt of the marker ending at MARKER-END starts in CONTENT:
+after the bottom of the box under the marker, or right after the marker in a
+log written before the box ended there."
+  (let ((bottom-line (format nil "~a~%" *prompt-box-bottom*)))
+    (if (and marker-end (uiop:string-prefix-p bottom-line (subseq content marker-end)))
+        (+ marker-end (length bottom-line))
+        marker-end)))
+
+(defun last-prompt-slot-start (content)
+  "Where the prompt under the last marker of CONTENT starts, or NIL when it
+has no marker."
+  (prompt-slot-start content (last-marker-end content)))
+
+(defparameter *empty-prompt-slot* (format nil "~%~%")
+  "What follows the bottom of the box while no prompt is written: a blank
+line, so markdown does not join the prompt to the bottom line, then the empty
+line the prompt is typed on.")
+
 (defun empty-prompt-slot ()
   "Drop whatever is under the last marker, leaving the empty slot."
   (let ((content (read-session-log)))
-    (write-session-log (format nil "~a~%" (subseq content 0 (last-marker-end content)))
+    (write-session-log (format nil "~a~a" (subseq content 0 (last-prompt-slot-start content)) *empty-prompt-slot*)
                        :if-exists :supersede)))
 
 (defun recorded-agent-effort ()
@@ -429,17 +449,19 @@ the marker itself in a log written before headers."
           (t header-start))))
 
 (defun open-prompt-slot ()
-  "Leave the log ending with the top of a box, a header line, a marker line
-then one empty line, the slot the next prompt is typed in. The last entry is reused while
-nothing was written under its marker, so skipped prompts don't pile markers
-up, with its header written again, so it never shows a stale time or model."
+  "Leave the log ending with a header line and a marker line boxed between
+a top and a bottom line, then the empty slot the next prompt is typed in. The
+last entry is reused while nothing was written under its marker, so skipped
+prompts don't pile markers up, with its header written again, so it never
+shows a stale time or model."
   (let* ((content (read-session-log))
          (marker-end (last-marker-end content))
-         (kept (if (and marker-end (blank-p (subseq content marker-end)))
+         (kept (if (and marker-end (blank-p (subseq content (prompt-slot-start content marker-end))))
                    (subseq content 0 (last-entry-start content marker-end))
                    content)))
-    (write-session-log (format nil "~a~a~a~%~a~%~a~%~%"
-                               kept (log-separation kept) *prompt-box-top* (prompt-header) *prompt-marker*)
+    (write-session-log (format nil "~a~a~a~%~a~%~a~%~a~%~a"
+                               kept (log-separation kept) *prompt-box-top* (prompt-header) *prompt-marker*
+                               *prompt-box-bottom* *empty-prompt-slot*)
                        :if-exists :supersede)))
 
 (defun log-prompt (prompt)
@@ -449,11 +471,10 @@ up, with its header written again, so it never shows a stale time or model."
     (write-session-log (format nil "~a~a~%" (subseq content 0 (1- (length content))) prompt)
                        :if-exists :supersede)))
 
-(defun close-prompt-box ()
-  "Write the bottom of the box under the prompt, after a blank line, so that
-markdown does not join it to the prompt's last line, and another after it."
-  (let ((content (read-session-log)))
-    (write-session-log (format nil "~a~a~%~%" (log-separation content) *prompt-box-bottom*))))
+(defun separate-prompt-from-run ()
+  "Leave a blank line under the prompt, so markdown does not join what the
+run writes to the prompt's last line."
+  (write-session-log (log-separation (read-session-log))))
 
 (defun log-note (note)
   "Append NOTE to the log on its own line, and show it on the terminal."
@@ -529,7 +550,7 @@ in that prompt's entry of the log."
              (run-in-session-log prompt))
       (progn (print-prompt prompt)
              (when log-prompt (log-prompt prompt))
-             (close-prompt-box)
+             (separate-prompt-from-run)
              (call-with-session-log (lambda () (run-in-session-log prompt))))))
 
 (defun memo ()
@@ -655,12 +676,12 @@ interrupted session leaves no recovery prompt behind."
                               :output t :input t :search t))))
 
 (defun prompt-in-slot ()
-  "The text under the last marker of the log, trimmed, or \"\" when the
-marker is gone."
+  "The text under the last marker of the log and the bottom of its box,
+trimmed, or \"\" when the marker is gone."
   (let* ((content (read-session-log))
-         (marker-end (last-marker-end content)))
-    (if marker-end
-        (string-trim '(#\Space #\Tab #\Newline #\Return) (subseq content marker-end))
+         (slot-start (last-prompt-slot-start content)))
+    (if slot-start
+        (string-trim '(#\Space #\Tab #\Newline #\Return) (subseq content slot-start))
         "")))
 
 (defun run-from-vi (prompt)
@@ -688,7 +709,7 @@ again, :cq or a prompt of !q leaves."
       (cond ((string= prompt *leave-command*) (empty-prompt-slot) (return))
             ((blank-p prompt))
             ((search CANCEL-MARKER prompt)
-             (close-prompt-box)
+             (separate-prompt-from-run)
              (log-note (format nil "[cancelled: prompt contains ~a]" CANCEL-MARKER)))
             (t (run-from-vi prompt)))))
   (values))
