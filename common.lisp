@@ -151,7 +151,7 @@ says which agent it came up on. Returns the package now current."
      ("np"   . "edit a fresh prompt, then run it")
      ("r"    . "alias of np")
      ("rvi"  . "write prompts in vi under the session log: :wq runs, :q skips, :cq or !q leaves")
-     ("(...)" . "a prompt that reads as Lisp calls, e.g. (model 3), is evaluated, not sent"))
+     ("(...)" . "a prompt starting with ( is evaluated as Lisp, e.g. (model 3), never sent"))
     ("Models"
      ("model" . "list this agent's models, numbered, or switch to model N: (model 3)")
      ("llm"   . "list this agent's models with full details"))
@@ -436,115 +436,39 @@ of the session log."
         (end-log-fence tee)))))
 
 ;;; --- lisp prompts ----------------------------------------------------------
-;;; A prompt starting with ( is evaluated instead of sent to the agent, when it
-;;; reads as Lisp calls: (model 3) or (effort 2) can then be typed in RVI. Prose
-;;; in parentheses must not be evaluated, so the prompt is first read into a
-;;; scratch package, interning nothing in the REPL's package, with #. off, and
-;;; it is only evaluated when every form calls a defined operator. The
-;;; arguments of a function call are checked as well: (list the files) calls
-;;; LIST, but THE is no variable.
-
-(defun starts-with-paren-p (prompt)
-  (let ((start (position-if-not (lambda (c) (member c '(#\Space #\Tab #\Newline #\Return))) prompt)))
-    (and start (char= #\( (char prompt start)))))
-
-(defun read-forms (string)
-  "Every form in STRING, read in *PACKAGE* with #. off. Signals an error when
-STRING is not entirely made of complete forms."
-  (let ((*read-eval* nil))
-    (with-input-from-string (in string)
-      (loop with eof = in
-            for form = (read in nil eof)
-            until (eq form eof)
-            collect form))))
-
-(defun call-with-scratch-package (function)
-  (let ((scratch (make-package (symbol-name (gensym "LISP-PROMPT-SCRATCH-")) :use '())))
-    (unwind-protect (funcall function scratch)
-      (delete-package scratch))))
-
-(defun resolve-symbol (symbol scratch target)
-  "The symbol SYMBOL stands for in TARGET, read as it was in SCRATCH, and
-whether there is one: a symbol read into SCRATCH names nothing yet in TARGET
-unless TARGET already has a symbol of that name."
-  (if (eq (symbol-package symbol) scratch)
-      (multiple-value-bind (found status) (find-symbol (symbol-name symbol) target)
-        (values found (and status t)))
-      (values symbol t)))
-
-(defparameter *operators-evaluating-all-arguments* '(and or if when unless progn)
-  "Macros and special operators that are English words too, but whose
-arguments are all evaluated, so are checked as a function's are: (and also
-explain this) is prose.")
-
-(defun operator-kind (operator scratch target)
-  "How OPERATOR, the car of a form, would be evaluated: :FUNCTION (or a
-macro evaluating all its arguments), :MACRO (special operators included) or
-:LAMBDA, or NIL when it names nothing."
-  (cond ((and (consp operator) (symbolp (car operator))
-              (eq 'lambda (resolve-symbol (car operator) scratch target)))
-         :lambda)
-        ((symbolp operator)
-         (multiple-value-bind (symbol found) (resolve-symbol operator scratch target)
-           (cond ((not found) nil)
-                 ((member symbol *operators-evaluating-all-arguments*) :function)
-                 ((or (special-operator-p symbol) (macro-function symbol)) :macro)
-                 ((fboundp symbol) :function))))))
-
-(declaim (ftype function call-form-p))
-
-(defun valid-argument-p (argument scratch target seen)
-  "True when ARGUMENT can be evaluated: a self-evaluating atom, a symbol with
-a value, or itself a call."
-  (cond ((consp argument) (call-form-p argument scratch target seen))
-        ((symbolp argument)
-         (multiple-value-bind (symbol found) (resolve-symbol argument scratch target)
-           (and found (or (keywordp symbol) (constantp symbol) (boundp symbol)))))
-        (t t)))
-
-(defun call-form-p (form scratch target seen)
-  "True when FORM is a proper list calling a defined operator. The arguments
-of a macro are not checked: it decides itself what they mean, a variable it
-binds for instance."
-  (when (and (consp form) (not (gethash form seen)) (ignore-errors (list-length form)))
-    (setf (gethash form seen) t)
-    (case (operator-kind (car form) scratch target)
-      (:macro t)
-      ((:function :lambda)
-       (every (lambda (argument) (valid-argument-p argument scratch target seen))
-              (cdr form))))))
+;;; A prompt starting with ( is Lisp, evaluated as the REPL would: (model 3) or
+;;; (effort 2) can then be typed in RVI. It never goes to the agent, even when
+;;; it does not read or fails: the error is written in the session log instead.
 
 (defun lisp-prompt-p (prompt)
-  "True when PROMPT starts with ( and reads as calls to defined operators in
-*PACKAGE*, the REPL's package."
-  (and (starts-with-paren-p prompt)
-       (let ((target *package*))
-         (call-with-scratch-package
-          (lambda (scratch)
-            (let ((forms (let ((*package* scratch)) (ignore-errors (read-forms prompt))))
-                  (seen (make-hash-table :test #'eq)))
-              (and forms
-                   (every (lambda (form) (call-form-p form scratch target seen)) forms))))))))
+  (let ((start (position-if-not (lambda (c) (member c '(#\Space #\Tab #\Newline #\Return))) prompt)))
+    (and start (char= #\( (char prompt start)))))
 
 (defun print-values (values)
   (begin-log-fence *standard-output*)
   (let ((*print-circle* t))
     (format t "~&~{=> ~s~%~}" values)))
 
+(defun print-lisp-prompt-error (condition)
+  (begin-log-fence *standard-output*)
+  (format t "~&[error] ~a: ~a~%" (type-of condition) condition))
+
 (defun eval-lisp-prompt (prompt)
   "Read and evaluate the forms of PROMPT one after the other, as the REPL
-would, printing the values of each. An error is printed instead of entering
-the debugger, which would leave RVI's vi loop stuck in it."
+would, printing the values of each. A reader error, an incomplete form or an
+error while evaluating stops there and is printed, so it lands in the session
+log, instead of entering the debugger, which would leave RVI's vi loop stuck
+in it. Warnings go to the log as well."
   (begin-log-fence *standard-output*)
-  (handler-case
-      (with-input-from-string (in prompt)
-        (loop with eof = in
-              for form = (read in nil eof)
-              until (eq form eof)
-              do (print-values (multiple-value-list (eval form)))))
-    (error (e)
-      (begin-log-fence *standard-output*)
-      (format t "~&[error] ~a: ~a~%" (type-of e) e)))
+  (let ((*error-output* *standard-output*))
+    (handler-case
+        (with-input-from-string (in prompt)
+          (loop with eof = in
+                for form = (read in nil eof)
+                until (eq form eof)
+                do (print-values (multiple-value-list (eval form)))))
+      ((or error storage-condition) (condition)
+        (print-lisp-prompt-error condition))))
   (values))
 
 (defun run-in-session-log (prompt)
