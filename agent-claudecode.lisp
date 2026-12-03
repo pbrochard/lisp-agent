@@ -540,6 +540,13 @@ name and DESCRIPTION to say which call came back."
 either so subagents do not silently stop being named if it changes back."
   (member name '("Agent" "Task") :test #'equal))
 
+(defun subagent-report-already-shown-p (tool-name block)
+  "A subagent's report is printed in full as its last ⤷ narration, so the
+spawning tool's result, the harness's hand-back preamble around that same
+report, adds nothing; a failed spawn has no report, so its result is kept."
+  (and (subagent-spawning-tool-p tool-name)
+       (not (json-true-p (gethash "is_error" block)))))
+
 (defun forwarded-subagent-id (event)
   "The tool_use id EVENT was forwarded from, or NIL for the top-level agent's
 own messages. shasht parses JSON null as the truthy keyword :NULL, so the
@@ -745,7 +752,8 @@ ended in the middle of."
                   (gethash (gethash "tool_use_id" block)
                            (sp-tool-descriptions state))
                   block)
-                 (when *verbose*
+                 (when (and *verbose*
+                            (not (subagent-report-already-shown-p tool-name block)))
                    (let ((text
                           (one-line (tool-result-text block)
                            *verbose-result-width*)))
