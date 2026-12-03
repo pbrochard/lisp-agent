@@ -18,8 +18,16 @@
 (defconstant SEP (green  "___________________________________________________________________________"))
 ;; Opens a section inside a run -- the reply, then the usage report -- so the
 ;; reply stands out from the thinking streamed before it, in the session log
-;; too, where the thinking loses its grey.
-(defparameter *section-sep* (green (make-string 75 :initial-element #\=)))
+;; too, where the thinking loses its grey. Always written after a blank line:
+;; a markdown thematic break there, under a line of text the underline of a
+;; heading.
+(defparameter *section-sep* (green (make-string 75 :initial-element #\-)))
+(defparameter *run-end-rule* (make-string 75 :initial-element #\-)
+  "What ends a run in the session log, instead of the SEP line naming the
+agent and model, which the entry's header already names: a markdown
+thematic break, which vim colours and a viewer draws, where a line of
+underscores followed by text is neither. It always comes after the blank line
+closing the run's secondary notes, so it underlines no heading.")
 (defconstant STATUS-THINKING " thinking...")
 (defconstant STATUS-OK "")
 
@@ -313,9 +321,9 @@ agent-claudecode's own session file alongside its memory."
 (defparameter *prompt-marker*
   ">>>>>>>>>> prompt -- :wq run | :q skip | :cq or !q leave")
 
-(defparameter *prompt-header-prefix* "########## "
-  "What the header line above each marker starts with, so it stands out and
-is easy to search for in session.md.")
+(defparameter *prompt-header-prefix* "# "
+  "What the header line above each marker starts with: a level 1 markdown
+heading, so it stands out in vim's highlighting and in a markdown viewer.")
 
 (defparameter *leave-command* "!q")
 
@@ -509,12 +517,14 @@ in that prompt's entry of the log."
 ;;; Run footer
 (defun print-run-footer (model &rest usage-lines)
   "Close a RUN: the section separator, USAGE-LINES and its timing as
-secondary notes, then the separator naming the agent and MODEL. The blank
-line before the section separator keeps markdown from reading it as the
-underline of a heading made of the reply's last line."
+secondary notes, then the separator naming the agent and MODEL, a thematic
+break in the session log. The blank line before the section separator keeps
+markdown from reading it as the underline of a heading made of the reply's
+last line."
   (format t "~&~%~a~%" *section-sep*)
   (print-secondary (append usage-lines (list (format-timing (recorded-agent-name)))))
-  (format t "~&~a ~a:~a~%" SEP (grey (recorded-agent-name)) (grey model)))
+  (print-terminal-and-log (format nil "~a ~a:~a~%" SEP (grey (recorded-agent-name)) (grey model))
+                          (format nil "~a~%" *run-end-rule*)))
 
 (defun set-status (status)
   (with-open-file (out "/agent/data/status" :direction :output :if-exists :supersede)

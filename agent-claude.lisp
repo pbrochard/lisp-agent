@@ -155,7 +155,7 @@ balance to add the way the OpenAI-compatible agents do. DATE is accepted so
           (remember
            (agent-loop
             (append (recall) (list (obj "role" "user" "content" prompt))))))))
-    (format t "~&______~&~%~a~%" (final-text (car (last history))))
+    (format t "~&* * *~&~%~a~%" (final-text (car (last history))))
     (print-run-footer *model* (format-claude-tokens *last-usage*))
     (set-status status-ok)))
 

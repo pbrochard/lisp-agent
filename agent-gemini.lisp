@@ -149,7 +149,7 @@ agents and ignored."
                     (list
                      (obj "role" "user" "parts"
                       (vector (obj "text" prompt))))))))))
-    (format t "~&______~&~%~a~%" (final-text (car (last history))))
+    (format t "~&* * *~&~%~a~%" (final-text (car (last history))))
     (print-run-footer *model* (format-gemini-tokens *last-usage*))
     (set-status status-ok)))
 

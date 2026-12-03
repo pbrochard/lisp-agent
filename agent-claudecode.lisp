@@ -641,14 +641,30 @@ sequence that could still complete across the next chunk."
 
 (defun without-backquotes (line)
   "LINE with its backquotes replaced by a lookalike. A trace line is cut at
-any width, so its backquotes come unpaired and would open a code span or a
-fence that runs on through the rest of session.md's markdown highlighting."
+any width, so its backquotes come unpaired and could close the fenced block
+the trace lines go in, in session.md, leaving the rest of the group to the
+markdown highlighting."
   (substitute *backquote-lookalike* #\` line))
 
 (defun sp-print-grey-line (state line)
   "LINE greyed and terminated, without backquotes."
   (let ((line (without-backquotes line)))
     (sp-write state (format nil "~a~%" (grey line)) (format nil "~a~%" line))))
+
+(defun sp-begin-trace-group (state)
+  "Start a run of trace lines: apart from what precedes it on the terminal,
+and in a fenced block in the session log, so a markdown viewer keeps its
+lines apart and vim colours them as code."
+  (sp-ensure-blank-line state)
+  (begin-log-fence *standard-output*)
+  (setf (sp-last-trace-p state) t))
+
+(defun sp-end-trace-group (state)
+  "Close the fenced block of the trace lines just written, before anything
+else is."
+  (when (sp-last-trace-p state)
+    (end-log-fence *standard-output*)
+    (setf (sp-last-trace-p state) nil)))
 
 (defun sp-write-streamed (state str grey)
   (sp-write state (if grey (grey str) str) str))
@@ -667,9 +683,10 @@ complete."
 (defun make-stream-printer ()
   "Return (values ON-EVENT FLUSH-REMAINING-OUTPUT) for CALL-CLAUDE. ON-EVENT
 renders a stream_event live: grey for thinking, plain for the reply text, and
--- with *VERBOSE* on -- a grey line per tool call and per tool result. Each
-text block opens with *SECTION-SEP*, one blank line on either side, so the
-reply stands apart from the thinking before it. FLUSH-REMAINING-OUTPUT
+-- with *VERBOSE* on -- a grey line per tool call and per tool result, each
+run of them fenced in the session log. Each text block opens with
+*SECTION-SEP*, one blank line on either side, so the reply stands apart from
+the thinking before it. FLUSH-REMAINING-OUTPUT
 runs once CALL-CLAUDE returns, to release a colour sequence the CLI's stream
 ended in the middle of."
   (let ((state (make-sp-state)))
@@ -692,25 +709,24 @@ ended in the middle of."
                                  (sp-restore-sgr state raw))))))
                  (when (and clean (plusp (length clean)))
                    (unless (thinking-delta-p d) (setf (sp-streamed-p state) t))
+                   (sp-end-trace-group state)
                    (sp-write-streamed state clean (thinking-delta-p d))
-                   (setf (sp-last-trace-p state) nil)
                    (finish-output))))
              (trace-line (line)
                (flush-text!)
                (if (sp-last-trace-p state)
                    (sp-ensure-line-start state)
-                   (blank-line))
+                   (sp-begin-trace-group state))
                (sp-print-grey-line state line)
-               (setf (sp-last-trace-p state) t)
                (finish-output))
              (subagent-block (key name block)
                (let ((clean (strip-terminal-control-chars (gethash key block))))
                  (unless (zerop (length clean))
+                   (sp-end-trace-group state)
                    (flush-text!)
                    (blank-line)
                    (sp-print-grey-line state
                     (format nil "  ⤷ [~a] ~a" name clean))
-                   (setf (sp-last-trace-p state) nil)
                    (finish-output))))
              (tool-use (name block)
                (sp-remember-call state block)
@@ -775,9 +791,10 @@ ended in the middle of."
              (stream-event (inner)
                (let ((type (gethash "type" inner)))
                  (cond
-                  ((text-block-start-p inner) (flush-text!) (blank-line)
+                  ((text-block-start-p inner) (sp-end-trace-group state)
+                   (flush-text!) (blank-line)
                    (section-sep) (blank-line)
-                   (setf (sp-last-trace-p state) nil) (finish-output))
+                   (finish-output))
                   ((equal type "content_block_stop") (flush-text!)
                    (finish-output))
                   ((equal type "content_block_delta")
@@ -796,6 +813,7 @@ ended in the middle of."
              (message event)))))
        (lambda ()
          (sb-thread:with-mutex (*output-lock*)
+           (sp-end-trace-group state)
            (flush-text!)
            (finish-output)))))))
 
@@ -1053,7 +1071,7 @@ rate-limit payload of its own, hence *LAST-RATE-LIMIT*."
       (set-status STATUS-OK)
       (return-from run nil)))
   (set-status STATUS-THINKING)
-  (format t "~&______~&~%")
+  (format t "~&* * *~&~%")
   (multiple-value-bind (on-event flush-remaining-output) (make-stream-printer)
     (multiple-value-bind (text session-id cost rate-limit usage)
         (with-timing ((recorded-agent-name))

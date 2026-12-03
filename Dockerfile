@@ -51,6 +51,10 @@ COPY load.lisp utils.lisp openai-utils.lisp http-utils.lisp common.lisp agent.li
 COPY agent-run.sh ollama-bridge.js .
 RUN chmod a+x ./agent-run.sh ./prepare-sbcl.sh
 
+# Relays copies to the host's clipboard through run.sh, see the script.
+COPY wl-copy /usr/local/bin/wl-copy
+RUN chmod a+x /usr/local/bin/wl-copy
+
 COPY skills/ ./skills/
 
 RUN chown -R user:user /agent

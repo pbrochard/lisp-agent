@@ -2,7 +2,7 @@
   (:use :cl :cl-ansi-text :sb-thread)
   (:export #:grey #:obj #:hash-table-keys #:hash-table-values #:obj-to-string #:lisp-eval #:run-lisp-eval-tool #:lisp-eval-tool-name #:lisp-eval-tool-description #:lisp-eval-tool-parameters #:replace-all #:ref #:remove-prefix #:round-to-1-decimal #:format-count
            #:with-timing #:format-timing #:reset-timings #:report-timings
-           #:plain-text #:make-log-tee-stream #:flush-log-tee-stream #:print-secondary
+           #:plain-text #:make-log-tee-stream #:flush-log-tee-stream #:print-secondary #:print-terminal-and-log
            #:begin-log-fence #:end-log-fence
            #:*timezone* #:find-timezone #:display-timezone))
 
@@ -433,15 +433,21 @@ the line, invisible in vi where a trailing backslash is not."
   (flush-log-tee-stream stream)
   (write-log-line stream string))
 
+(defun print-terminal-and-log (terminal-text log-text &optional (stream *standard-output*))
+  "TERMINAL-TEXT on a fresh line of the terminal, and LOG-TEXT in its place
+in the session log when STREAM copies to it."
+  (fresh-line stream)
+  (if (typep stream 'log-tee-stream)
+      (progn (write-terminal-only stream terminal-text)
+             (write-log-only stream log-text))
+      (write-string terminal-text stream)))
+
 (defun print-secondary (lines &optional (stream *standard-output*))
   "LINES, NILs and blanks skipped, in grey on the terminal and as a
 markdown blockquote in the session log when STREAM copies to it."
   (let ((lines (remove-if (lambda (line) (zerop (length line)))
                           (mapcar (lambda (line) (string-trim " " (or line ""))) lines))))
     (when lines
-      (fresh-line stream)
-      (let ((grey-lines (format nil "~{~a~%~}" (mapcar #'grey lines))))
-        (if (typep stream 'log-tee-stream)
-            (progn (write-terminal-only stream grey-lines)
-                   (write-log-only stream (markdown-quote lines)))
-            (write-string grey-lines stream))))))
+      (print-terminal-and-log (format nil "~{~a~%~}" (mapcar #'grey lines))
+                              (markdown-quote lines)
+                              stream))))

@@ -56,7 +56,26 @@ docker run -d --name keyproxy \
 	   --name keyproxy \
 	   keyproxy:latest > /dev/null
 
+# The container's wl-copy drops each copied text in clipboard/; this hands
+# it to the host's own clipboard command. Moved aside before copying, so a
+# text written meanwhile waits for the next round instead of being lost.
+CLIPBOARD_COPY=${CLIPBOARD_COPY:-wl-copy}
+relay_clipboard() {
+	while sleep 0.3; do
+		if mv clipboard/clipboard clipboard/.copying 2> /dev/null; then
+			$CLIPBOARD_COPY < clipboard/.copying
+			rm -f clipboard/.copying
+		fi
+	done
+}
+mkdir -p clipboard
+rm -f clipboard/clipboard clipboard/.copying clipboard/.writing.*
+relay_clipboard &
+RELAY_PID=$!
+
 cleanup() {
+	kill $RELAY_PID 2> /dev/null
+	rm -f clipboard/clipboard clipboard/.copying clipboard/.writing.*
 	docker rm -f keyproxy > /dev/null 2>&1;
 
 	DATE=$(date +%FT%T)
@@ -92,5 +111,6 @@ docker run -it --rm \
 	   -v "$(pwd)/home:/home/user" \
 	   -v "$(pwd)/data:/agent/data" \
 	   -v "$(pwd)/skills:/agent/skills" \
+	   -v "$(pwd)/clipboard:/agent/clipboard" \
 	   --name lisp-agent \
 	   lisp-agent

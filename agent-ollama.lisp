@@ -131,7 +131,7 @@ agents and ignored."
           (remember
            (agent-loop
             (append (recall) (list (obj "role" "user" "content" prompt))))))))
-    (format t "~&______~&~%~a~%" (final-text (car (last history))))
+    (format t "~&* * *~&~%~a~%" (final-text (car (last history))))
     (print-run-footer *model* (format-ollama-tokens *last-usage*))
     (set-status status-ok)))
 

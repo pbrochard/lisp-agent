@@ -84,7 +84,7 @@ what a turn cost. NIL until a call is made.")
           (remember
            (agent-loop
             (append (recall) (list (obj "role" "user" "content" prompt))))))))
-    (format t "~&______~&~%~a~%" (gethash "content" (car (last history))))
+    (format t "~&* * *~&~%~a~%" (gethash "content" (car (last history))))
     (print-run-footer *model* (openai-utils:format-usage-tokens *last-usage*))
     (set-status status-ok)))
 
