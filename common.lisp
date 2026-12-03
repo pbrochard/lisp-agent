@@ -595,7 +595,7 @@ when it shows on the same screen. Without a last prompt, the slot."
   (let ((line (previous-entry-line)))
     (if line
         (list (format nil "+~d" line) "-c" "normal! zt"
-              "-c" "if line('w$') == line('$') | $ | endif")
+              "-c" "if line('w$') == line('$') | normal! G | endif")
         (list "+"))))
 
 (defun edit-session-log ()
