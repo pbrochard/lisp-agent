@@ -591,11 +591,13 @@ last prompt and what was said to it, or NIL when the slot is the first entry."
 (defun editor-position-arguments ()
   "Vi arguments scrolling the last prompt to the top of the screen, so its
 whole reply is read from the start, with the cursor left in the prompt slot
-when it shows on the same screen. Without a last prompt, the slot."
+when it shows on the same screen. Without a last prompt, the slot.
+The cursor and the top line are set together, the cursor 'scrolloff' lines
+below the top: alone on the top line, vim would scroll the top back up."
   (let ((line (previous-entry-line)))
     (if line
-        (list (format nil "+~d" line) "-c" "normal! zt"
-              "-c" "if line('w$') == line('$') | normal! G | endif")
+        (list "-c" (format nil "call winrestview({'topline': ~d, 'lnum': min([~:*~d + &scrolloff, line('$')])})" line)
+              "-c" "if line('w$') == line('$') | call cursor(line('$'), 1) | endif")
         (list "+"))))
 
 (defun edit-session-log ()
