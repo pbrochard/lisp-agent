@@ -329,13 +329,14 @@ is easy to search for in session.md.")
                                      :if-exists if-exists :if-does-not-exist :create)
     (write-string content out)))
 
-(defun last-marker-end (content)
-  "The index just past the newline ending the last marker line of CONTENT,
-or NIL when it has none. Only a whole line counts as a marker."
+(defun last-marker-end (content &key (end (length content)))
+  "The index just past the newline ending the last marker line of CONTENT
+before END, or NIL when it has none. Only a whole line counts as a marker."
   (let* ((marker-line (format nil "~a~%" *prompt-marker*))
-         (after-newline (search (format nil "~%~a" marker-line) content :from-end t)))
+         (after-newline (search (format nil "~%~a" marker-line) content :from-end t :end2 end)))
     (cond (after-newline (+ after-newline 1 (length marker-line)))
-          ((uiop:string-prefix-p marker-line content) (length marker-line)))))
+          ((and (<= (length marker-line) end) (uiop:string-prefix-p marker-line content))
+           (length marker-line)))))
 
 (defun blank-p (string)
   (zerop (length (string-trim '(#\Space #\Tab #\Newline #\Return) string))))
@@ -653,12 +654,33 @@ underline of a heading made of the reply's last line."
 
 ;;; --- rvi: the vi loop ----------------------------------------------------------
 
+(defun previous-entry-line ()
+  "The line number of the header of the entry before the prompt slot, the
+last prompt and what was said to it, or NIL when the slot is the first entry."
+  (let* ((content (read-session-log))
+         (slot-marker-end (last-marker-end content))
+         (previous-marker-end (and slot-marker-end
+                                   (last-marker-end content :end (last-entry-start content slot-marker-end)))))
+    (when previous-marker-end
+      (1+ (count #\Newline content :end (last-entry-start content previous-marker-end))))))
+
+(defun editor-position-arguments ()
+  "Vi arguments scrolling the last prompt to the top of the screen, so its
+whole reply is read from the start, with the cursor left in the prompt slot
+when it shows on the same screen. Without a last prompt, the slot."
+  (let ((line (previous-entry-line)))
+    (if line
+        (list (format nil "+~d" line) "-c" "normal! zt"
+              "-c" "if line('w$') == line('$') | $ | endif")
+        (list "+"))))
+
 (defun edit-session-log ()
-  "Open the log in vi on its last line, in command mode. True when vi was left
-normally, NIL on :cq. -n: no swap file, so an interrupted session leaves no
-recovery prompt behind."
+  "Open the log in vi in command mode, positioned by EDITOR-POSITION-ARGUMENTS.
+True when vi was left normally, NIL on :cq. -n: no swap file, so an
+interrupted session leaves no recovery prompt behind."
   (zerop (sb-ext:process-exit-code
-          (sb-ext:run-program *editor* (list "-n" "+" (namestring *session-log*))
+          (sb-ext:run-program *editor* (append (list "-n") (editor-position-arguments)
+                                               (list (namestring *session-log*)))
                               :output t :input t :search t))))
 
 (defun prompt-in-slot ()
