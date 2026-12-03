@@ -333,8 +333,8 @@ the lazy continuation of a blockquote.")
   "The top of the box drawn around an entry's header and marker.")
 
 (defparameter *prompt-box-bottom* (prompt-box-line #\╰ #\╯)
-  "The bottom of that box, right under the marker, the prompt coming after it
-and a blank line. It only has these two lines: a side would push the header
+  "The bottom of that box, right under the marker, the prompt typed on the
+line after it. It only has these two lines: a side would push the header
 and the marker off the start of their lines, where they must stay to be
 markdown headings.")
 
@@ -390,10 +390,9 @@ log written before the box ended there."
 has no marker."
   (prompt-slot-start content (last-marker-end content)))
 
-(defparameter *empty-prompt-slot* (format nil "~%~%")
-  "What follows the bottom of the box while no prompt is written: a blank
-line, so markdown does not join the prompt to the bottom line, then the empty
-line the prompt is typed on.")
+(defparameter *empty-prompt-slot* (format nil "~%")
+  "What follows the bottom of the box while no prompt is written: the empty
+line the prompt is typed on, right under it.")
 
 (defun empty-prompt-slot ()
   "Drop whatever is under the last marker, leaving the empty slot."
