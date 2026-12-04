@@ -478,11 +478,11 @@ markdown blockquote in the session log when STREAM copies to it."
                               (format nil "~a~a" (log-gap stream) (markdown-quote lines))
                               stream))))
 
-(defparameter *log-rule* (format nil "~{~a~^ ~}" (make-list 38 :initial-element "*"))
+(defparameter *log-rule* (format nil "~{~a~^ ~}" (make-list 38 :initial-element "-"))
   "The rule separating the parts of a run in the session log, a markdown
-thematic break of asterisks: unlike one of dashes, it never underlines the
-line of text above it as a heading, so it needs no blank line on either side.
-Spaced, so vim reads a rule there instead of bold italic markers.")
+thematic break of spaced dashes: unlike a solid line of dashes, it never
+underlines the line of text above it as a heading, in markdown as in vim, so
+it needs no blank line on either side.")
 
 (defun print-rule (terminal-text &optional (stream *standard-output*))
   "TERMINAL-TEXT on a fresh line of the terminal, and *LOG-RULE* in its place
