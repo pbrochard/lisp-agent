@@ -18,16 +18,11 @@
 (defconstant SEP (green  "___________________________________________________________________________"))
 ;; Opens a section inside a run -- the reply, then the usage report -- so the
 ;; reply stands out from the thinking streamed before it, in the session log
-;; too, where the thinking loses its grey. Written with PRINT-RULE: a markdown
-;; thematic break there, which needs a blank line above it only under a line
-;; of text, which it would otherwise underline as a heading.
+;; too, where the thinking loses its grey. Written there with PRINT-RULE before
+;; the reply: a markdown thematic break, which needs a blank line above it only
+;; under a line of text, which it would otherwise underline as a heading.
+;; Before the usage report it is for the terminal only.
 (defparameter *section-sep* (green (make-string 75 :initial-element #\-)))
-(defparameter *run-end-rule* (make-string 75 :initial-element #\-)
-  "What ends a run in the session log, instead of the SEP line naming the
-agent and model, which the entry's header already names: a markdown
-thematic break, which vim colours and a viewer draws, where a line of
-underscores followed by text is neither. Written with PRINT-RULE, so it
-underlines no heading.")
 (defconstant STATUS-THINKING " thinking...")
 (defconstant STATUS-OK "")
 
@@ -366,21 +361,31 @@ before END, or NIL when it has none. Only a whole line counts as a marker."
 (defun blank-p (string)
   (zerop (length (string-trim '(#\Space #\Tab #\Newline #\Return) string))))
 
-(defun ends-with-line-p (content line)
-  (uiop:string-suffix-p content (format nil "~%~a~%" line)))
-
 (defun log-separation (content)
-  "What to write after CONTENT so a new entry stands apart: nothing for an
-empty log, one already ending with a blank line, or one ending with a run's
-closing rule or a fence, which nothing joins; otherwise enough newlines to
-leave one blank line."
+  "What to write after CONTENT so what comes next stands apart: nothing for
+an empty log or one already ending with a blank line, otherwise enough
+newlines to leave one blank line."
   (cond ((or (zerop (length content))
-             (uiop:string-suffix-p content (format nil "~%~%"))
-             (ends-with-line-p content *run-end-rule*)
-             (ends-with-line-p content *log-fence*))
+             (uiop:string-suffix-p content (format nil "~%~%")))
          "")
         ((char/= (char content (1- (length content))) #\Newline) (format nil "~%~%"))
         (t (format nil "~%"))))
+
+(defun last-line (content)
+  "The last line of CONTENT, without its newline."
+  (let* ((end (if (uiop:string-suffix-p content (string #\Newline)) (1- (length content)) (length content)))
+         (newline (position #\Newline content :end end :from-end t)))
+    (subseq content (if newline (1+ newline) 0) end)))
+
+(defun entry-separation (content)
+  "What to write after CONTENT before the box of a new entry: nothing under a
+fence or under the usage blockquote closing a run, the box being separation
+enough, otherwise LOG-SEPARATION."
+  (let ((line (last-line content)))
+    (if (and (uiop:string-suffix-p content (string #\Newline))
+             (or (string= line *log-fence*) (uiop:string-prefix-p "> " line)))
+        ""
+        (log-separation content))))
 
 (defun prompt-slot-start (content marker-end)
   "Where the prompt of the marker ending at MARKER-END starts in CONTENT:
@@ -465,7 +470,7 @@ shows a stale time or model."
                    (subseq content 0 (last-entry-start content marker-end))
                    content)))
     (write-session-log (format nil "~a~a~a~%~a~%~a~%~a~%~a"
-                               kept (log-separation kept) *prompt-box-top* (prompt-header) *prompt-marker*
+                               kept (entry-separation kept) *prompt-box-top* (prompt-header) *prompt-marker*
                                *prompt-box-bottom* *empty-prompt-slot*)
                        :if-exists :supersede)))
 
@@ -576,12 +581,13 @@ in that prompt's entry of the log."
 ;;; Run footer
 (defun print-run-footer (model &rest usage-lines)
   "Close a RUN: the section separator, USAGE-LINES and its timing as
-secondary notes, then the separator naming the agent and MODEL, a thematic
-break in the session log."
-  (print-rule (format nil "~%~a~%" *section-sep*) *section-sep*)
+secondary notes, then the separator naming the agent and MODEL. Both
+separators are for the terminal only: in the session log, the notes'
+blockquote sets the run's end apart, and the next entry's box comes right
+under it."
+  (print-terminal-and-log (format nil "~%~a~%" *section-sep*) "")
   (print-secondary (append usage-lines (list (format-timing (recorded-agent-name)))))
-  (print-rule (format nil "~a ~a:~a~%" SEP (grey (recorded-agent-name)) (grey model))
-              *run-end-rule*))
+  (print-terminal-and-log (format nil "~a ~a:~a~%" SEP (grey (recorded-agent-name)) (grey model)) ""))
 
 (defun set-status (status)
   (with-open-file (out "/agent/data/status" :direction :output :if-exists :supersede)

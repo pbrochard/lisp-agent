@@ -436,10 +436,10 @@ the log gets next starts on its own line."
 
 (defun markdown-quote (lines)
   "LINES as one markdown blockquote, one line each: two trailing spaces break
-the line, invisible in vi where a trailing backslash is not. The blank line
-closing it keeps a rule written next from underlining its last line as a
-heading in vim, which reads one there where markdown does not."
-  (format nil "~{> ~a~^  ~%~}~%~%"
+the line, invisible in vi where a trailing backslash is not. The last line
+breaks too, so a line written right under the quote, which markdown joins to
+it, still starts a line of its own."
+  (format nil "~{> ~a  ~%~}"
           (mapcar #'escape-markdown lines)))
 
 (defun write-terminal-only (stream string)
