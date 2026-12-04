@@ -3,7 +3,7 @@
   (:export #:grey #:obj #:hash-table-keys #:hash-table-values #:obj-to-string #:lisp-eval #:run-lisp-eval-tool #:lisp-eval-tool-name #:lisp-eval-tool-description #:lisp-eval-tool-parameters #:replace-all #:ref #:remove-prefix #:round-to-1-decimal #:format-count
            #:with-timing #:format-timing #:reset-timings #:report-timings
            #:plain-text #:make-log-tee-stream #:flush-log-tee-stream #:print-secondary #:print-terminal-and-log
-           #:begin-log-fence #:end-log-fence
+           #:print-rule #:begin-log-fence #:end-log-fence #:*log-fence*
            #:*timezone* #:find-timezone #:display-timezone))
 
 (in-package :utils)
@@ -337,7 +337,10 @@ kept since they are layout, not control."
   ((terminal :initarg :terminal :reader tee-terminal)
    (log :initarg :log :reader tee-log)
    (line :initform (make-string-output-stream) :reader tee-line)
-   (fence :initform nil :accessor tee-fence)))
+   (fence :initform nil :accessor tee-fence)
+   (log-last :initform nil :accessor tee-log-last
+             :documentation "What the last line copied to the log is: :TEXT,
+:BLANK, :FENCE or :RULE, NIL before the first one.")))
 
 (defun make-log-tee-stream (terminal log)
   (make-instance 'log-tee-stream :terminal terminal :log log))
@@ -349,14 +352,25 @@ is longer than markdown's own fences.")
 
 (defun write-fence-line (stream)
   (write-string (format nil "~a~%" *log-fence*) (tee-log stream))
-  (finish-output (tee-log stream)))
+  (finish-output (tee-log stream))
+  (setf (tee-log-last stream) :fence))
+
+(defun last-line-kind (text)
+  "Whether the last line TEXT ends with is :BLANK or :TEXT."
+  (let* ((end (if (char= #\Newline (char text (1- (length text)))) (1- (length text)) (length text)))
+         (start (let ((newline (position #\Newline text :end end :from-end t)))
+                  (if newline (1+ newline) 0))))
+    (if (every (lambda (ch) (member ch '(#\Space #\Tab))) (subseq text start end)) :blank :text)))
 
 (defun write-log-line (stream line)
   (when (eq (tee-fence stream) :wanted)
     (setf (tee-fence stream) :open)
     (write-fence-line stream))
-  (write-string (plain-text line) (tee-log stream))
-  (finish-output (tee-log stream)))
+  (let ((text (plain-text line)))
+    (write-string text (tee-log stream))
+    (finish-output (tee-log stream))
+    (when (plusp (length text))
+      (setf (tee-log-last stream) (last-line-kind text)))))
 
 (defun flush-log-tee-stream (stream)
   "Copy the unfinished last line to the log, ended with a newline so what
@@ -422,8 +436,10 @@ the log gets next starts on its own line."
 
 (defun markdown-quote (lines)
   "LINES as one markdown blockquote, one line each: two trailing spaces break
-the line, invisible in vi where a trailing backslash is not."
-  (format nil "~%~{> ~a~^  ~%~}~%~%"
+the line, invisible in vi where a trailing backslash is not. The blank line
+closing it keeps a rule written next from underlining its last line as a
+heading in vim, which reads one there where markdown does not."
+  (format nil "~{> ~a~^  ~%~}~%~%"
           (mapcar #'escape-markdown lines)))
 
 (defun write-terminal-only (stream string)
@@ -442,12 +458,31 @@ in the session log when STREAM copies to it."
              (write-log-only stream log-text))
       (write-string terminal-text stream)))
 
+(defun log-gap (stream)
+  "The blank line a block about to be copied to STREAM's log needs above it,
+when the line there is text, which markdown would join the block to, or
+underline as a heading with a rule. Nothing under a blank line, a fence or a
+rule, so the log stays compact around its separators."
+  (if (and (typep stream 'log-tee-stream) (eq (tee-log-last stream) :text))
+      (string #\Newline)
+      ""))
+
 (defun print-secondary (lines &optional (stream *standard-output*))
   "LINES, NILs and blanks skipped, in grey on the terminal and as a
 markdown blockquote in the session log when STREAM copies to it."
   (let ((lines (remove-if (lambda (line) (zerop (length line)))
                           (mapcar (lambda (line) (string-trim " " (or line ""))) lines))))
     (when lines
+      (fresh-line stream)
       (print-terminal-and-log (format nil "~{~a~%~}" (mapcar #'grey lines))
-                              (markdown-quote lines)
+                              (format nil "~a~a" (log-gap stream) (markdown-quote lines))
                               stream))))
+
+(defun print-rule (terminal-text rule &optional (stream *standard-output*))
+  "TERMINAL-TEXT on a fresh line of the terminal, and RULE, a markdown
+thematic break, in its place in the session log, with no blank line under
+it, since nothing joins a rule, and one above it only after a line of text."
+  (fresh-line stream)
+  (print-terminal-and-log terminal-text (format nil "~a~a~%" (log-gap stream) (plain-text rule)) stream)
+  (when (typep stream 'log-tee-stream)
+    (setf (tee-log-last stream) :rule)))

@@ -692,8 +692,8 @@ complete."
 renders a stream_event live: grey for thinking, plain for the reply text, and
 -- with *VERBOSE* on -- a grey line per tool call and per tool result, each
 run of them fenced in the session log. Each text block opens with
-*SECTION-SEP*, one blank line on either side, so the reply stands apart from
-the thinking before it. FLUSH-REMAINING-OUTPUT
+*SECTION-SEP*, one blank line on either side on the terminal, so the reply
+stands apart from the thinking before it, and compact in the session log. FLUSH-REMAINING-OUTPUT
 runs once CALL-CLAUDE returns, to release a colour sequence the CLI's stream
 ended in the middle of."
   (let ((state (make-sp-state)))
@@ -702,8 +702,10 @@ ended in the middle of."
              (blank-line ()
                (sp-ensure-blank-line state))
              (section-sep ()
-               (let ((line (format nil "~a~%" *section-sep*)))
-                 (out line line)))
+               (sp-ensure-line-start state)
+               (print-rule (format nil "~v%~a~%~%" (- 2 (sp-trailing-newlines state)) *section-sep*)
+                           *section-sep*)
+               (setf (sp-trailing-newlines state) 2))
              (flush-text! ()
                (sp-flush-text state))
              (delta (d)
@@ -800,8 +802,7 @@ ended in the middle of."
                (let ((type (gethash "type" inner)))
                  (cond
                   ((text-block-start-p inner) (sp-end-trace-group state)
-                   (flush-text!) (blank-line)
-                   (section-sep) (blank-line)
+                   (flush-text!) (section-sep)
                    (finish-output))
                   ((equal type "content_block_stop") (flush-text!)
                    (finish-output))
