@@ -672,12 +672,19 @@ back down to keep lines above the cursor."
               "-c" (format nil "call winrestview({'topline': ~d, 'lnum': ~d, 'col': 0})" first-line marker-line))
         (list "+"))))
 
+(defun editor-syntax-arguments ()
+  "Vi arguments making every redraw parse the syntax from the top of the log.
+On a long log vim's default sync, which only looks a little above the
+window, can lose track of an open fence and colour the screen wrongly."
+  (list "-c" "syntax sync fromstart"))
+
 (defun edit-session-log ()
   "Open the log in vi in command mode, positioned by EDITOR-POSITION-ARGUMENTS.
 True when vi was left normally, NIL on :cq. -n: no swap file, so an
 interrupted session leaves no recovery prompt behind."
   (zerop (sb-ext:process-exit-code
-          (sb-ext:run-program *editor* (append (list "-n") (editor-position-arguments)
+          (sb-ext:run-program *editor* (append (list "-n") (editor-syntax-arguments)
+                                               (editor-position-arguments)
                                                (list (namestring *session-log*)))
                               :output t :input t :search t))))
 
