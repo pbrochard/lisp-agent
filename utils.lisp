@@ -3,7 +3,7 @@
   (:export #:grey #:obj #:hash-table-keys #:hash-table-values #:obj-to-string #:lisp-eval #:run-lisp-eval-tool #:lisp-eval-tool-name #:lisp-eval-tool-description #:lisp-eval-tool-parameters #:replace-all #:ref #:remove-prefix #:round-to-1-decimal #:format-count
            #:with-timing #:format-timing #:reset-timings #:report-timings
            #:plain-text #:make-log-tee-stream #:flush-log-tee-stream #:print-secondary #:print-terminal-and-log
-           #:print-rule #:begin-log-fence #:end-log-fence #:*log-fence*
+           #:print-rule #:*log-rule* #:begin-log-fence #:end-log-fence #:*log-fence*
            #:*timezone* #:find-timezone #:display-timezone))
 
 (in-package :utils)

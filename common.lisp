@@ -678,12 +678,17 @@ On a long log vim's default sync, which only looks a little above the
 window, can lose track of an open fence and colour the screen wrongly."
   (list "-c" "syntax sync fromstart"))
 
+(defun editor-search-arguments ()
+  "Vi arguments making the *LOG-RULE* line the last search pattern, and the
+latest entry of the search history, so n and N jump from rule to rule."
+  (list "-c" (format nil "let @/ = '^~a$' | call histadd('search', @/)" *log-rule*)))
+
 (defun edit-session-log ()
   "Open the log in vi in command mode, positioned by EDITOR-POSITION-ARGUMENTS.
 True when vi was left normally, NIL on :cq. -n: no swap file, so an
 interrupted session leaves no recovery prompt behind."
   (zerop (sb-ext:process-exit-code
-          (sb-ext:run-program *editor* (append (list "-n") (editor-syntax-arguments)
+          (sb-ext:run-program *editor* (append (list "-n") (editor-syntax-arguments) (editor-search-arguments)
                                                (editor-position-arguments)
                                                (list (namestring *session-log*)))
                               :output t :input t :search t))))
