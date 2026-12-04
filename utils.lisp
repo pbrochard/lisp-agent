@@ -478,11 +478,19 @@ markdown blockquote in the session log when STREAM copies to it."
                               (format nil "~a~a" (log-gap stream) (markdown-quote lines))
                               stream))))
 
+(defun setext-underline-p (rule)
+  "True when RULE, under a line of text, would underline it as a heading
+instead of breaking: a rule of dashes, where one of asterisks never does."
+  (char= #\- (char (plain-text rule) 0)))
+
 (defun print-rule (terminal-text rule &optional (stream *standard-output*))
   "TERMINAL-TEXT on a fresh line of the terminal, and RULE, a markdown
 thematic break, in its place in the session log, with no blank line under
-it, since nothing joins a rule, and one above it only after a line of text."
+it, since nothing joins a rule, and one above it only when it is a rule of
+dashes after a line of text."
   (fresh-line stream)
-  (print-terminal-and-log terminal-text (format nil "~a~a~%" (log-gap stream) (plain-text rule)) stream)
+  (print-terminal-and-log terminal-text
+                          (format nil "~a~a~%" (if (setext-underline-p rule) (log-gap stream) "") (plain-text rule))
+                          stream)
   (when (typep stream 'log-tee-stream)
     (setf (tee-log-last stream) :rule)))
