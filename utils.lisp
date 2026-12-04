@@ -460,9 +460,9 @@ in the session log when STREAM copies to it."
 
 (defun log-gap (stream)
   "The blank line a block about to be copied to STREAM's log needs above it,
-when the line there is text, which markdown would join the block to, or
-underline as a heading with a rule. Nothing under a blank line, a fence or a
-rule, so the log stays compact around its separators."
+when the line there is text, which markdown would join the block to. Nothing
+under a blank line, a fence or a rule, so the log stays compact around its
+separators."
   (if (and (typep stream 'log-tee-stream) (eq (tee-log-last stream) :text))
       (string #\Newline)
       ""))
@@ -478,19 +478,16 @@ markdown blockquote in the session log when STREAM copies to it."
                               (format nil "~a~a" (log-gap stream) (markdown-quote lines))
                               stream))))
 
-(defun setext-underline-p (rule)
-  "True when RULE, under a line of text, would underline it as a heading
-instead of breaking: a rule of dashes, where one of asterisks never does."
-  (char= #\- (char (plain-text rule) 0)))
+(defparameter *log-rule* (format nil "~{~a~^ ~}" (make-list 38 :initial-element "*"))
+  "The rule separating the parts of a run in the session log, a markdown
+thematic break of asterisks: unlike one of dashes, it never underlines the
+line of text above it as a heading, so it needs no blank line on either side.
+Spaced, so vim reads a rule there instead of bold italic markers.")
 
-(defun print-rule (terminal-text rule &optional (stream *standard-output*))
-  "TERMINAL-TEXT on a fresh line of the terminal, and RULE, a markdown
-thematic break, in its place in the session log, with no blank line under
-it, since nothing joins a rule, and one above it only when it is a rule of
-dashes after a line of text."
+(defun print-rule (terminal-text &optional (stream *standard-output*))
+  "TERMINAL-TEXT on a fresh line of the terminal, and *LOG-RULE* in its place
+in the session log, right under what precedes it."
   (fresh-line stream)
-  (print-terminal-and-log terminal-text
-                          (format nil "~a~a~%" (if (setext-underline-p rule) (log-gap stream) "") (plain-text rule))
-                          stream)
+  (print-terminal-and-log terminal-text (format nil "~a~%" *log-rule*) stream)
   (when (typep stream 'log-tee-stream)
     (setf (tee-log-last stream) :rule)))

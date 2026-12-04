@@ -18,16 +18,9 @@
 (defconstant SEP (green  "___________________________________________________________________________"))
 ;; Opens a section inside a run -- the reply, then the usage report -- so the
 ;; reply stands out from the thinking streamed before it, in the session log
-;; too, where the thinking loses its grey. Written there with PRINT-RULE before
-;; the reply: a markdown thematic break, which needs a blank line above it only
-;; under a line of text, which it would otherwise underline as a heading.
-;; Before the usage report, the log gets *USAGE-RULE* instead.
+;; too, where the thinking loses its grey. Written with PRINT-RULE, which puts
+;; the log's own rule in its place.
 (defparameter *section-sep* (green (make-string 75 :initial-element #\-)))
-(defparameter *usage-rule* (format nil "~{~a~^ ~}" (make-list 38 :initial-element "*"))
-  "The rule between a reply and its usage report in the session log: of
-asterisks, so it goes right under the reply's last line without making it a
-heading, as a rule of dashes would, and spaced, so vim reads a rule there
-instead of bold italic markers.")
 (defconstant STATUS-THINKING " thinking...")
 (defconstant STATUS-OK "")
 
@@ -587,10 +580,9 @@ in that prompt's entry of the log."
 (defun print-run-footer (model &rest usage-lines)
   "Close a RUN: the section separator, USAGE-LINES and its timing as
 secondary notes, then the separator naming the agent and MODEL. In the
-session log, the section separator is *USAGE-RULE*, right under the reply,
-and the one naming the agent is left out: the next entry's box comes right
-under the notes."
-  (print-rule (format nil "~%~a~%" *section-sep*) *usage-rule*)
+session log, the one naming the agent is left out: the next entry's box comes
+right under the notes."
+  (print-rule (format nil "~%~a~%" *section-sep*))
   (print-secondary (append usage-lines (list (format-timing (recorded-agent-name)))))
   (print-terminal-and-log (format nil "~a ~a:~a~%" SEP (grey (recorded-agent-name)) (grey model)) ""))
 
