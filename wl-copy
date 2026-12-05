@@ -1,0 +1,28 @@
+#!/bin/sh
+# Stand-in for wl-copy inside the container, which has no Wayland socket:
+# the text goes to /agent/clipboard, where run.sh's relay on the host hands
+# it to the real wl-copy. Same use as the real one: the text as arguments,
+# or on stdin (:'<,'>w !wl-copy in vi). Its options are accepted and ignored.
+
+dir=/agent/clipboard
+if [ ! -d "$dir" ]; then
+	echo "wl-copy: $dir is not mounted, nothing reaches the desktop clipboard" >&2
+	exit 1
+fi
+
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--) shift; break ;;
+		-*) shift ;;
+		*) break ;;
+	esac
+done
+
+tmp=$(mktemp "$dir/.writing.XXXXXX") || exit 1
+if [ $# -gt 0 ]; then
+	printf '%s' "$*" > "$tmp"
+else
+	cat > "$tmp"
+fi
+# Renamed only once complete, so the relay never copies a half-written text.
+mv "$tmp" "$dir/clipboard"
