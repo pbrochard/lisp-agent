@@ -30,6 +30,25 @@ RUN corepack npm install -g @anthropic-ai/claude-code
 COPY debs/* /debs/
 RUN dpkg -i /debs/*.deb
 
+# Go toolchain: always the latest stable release listed by go.dev, checked
+# against its published SHA-256. build.sh passes that version as GO_LATEST,
+# so this layer is rebuilt (instead of kept from the cache) only when a new
+# Go is out. go and gofmt are linked into /usr/local/bin, already in PATH
+# for login and non-login shells alike.
+ARG GO_LATEST=
+RUN set -eu; \
+	arch="$(dpkg --print-architecture)"; \
+	release="$(curl -fsSL 'https://go.dev/dl/?mode=json' | jq -r --arg arch "$arch" \
+		'first(.[0].files[] | select(.os == "linux" and .arch == $arch and .kind == "archive")) | "\(.sha256)  \(.filename)"')"; \
+	[ -n "$release" ]; \
+	file="${release##* }"; \
+	curl -fsSLo "/tmp/$file" "https://dl.google.com/go/$file"; \
+	(cd /tmp && echo "$release" | sha256sum -c -); \
+	tar -C /usr/local -xzf "/tmp/$file"; \
+	rm "/tmp/$file"; \
+	ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/; \
+	go version
+
 # Accept build arguments
 ARG UID=1000
 ARG GID=1000
