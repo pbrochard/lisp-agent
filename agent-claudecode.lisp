@@ -653,9 +653,10 @@ the trace lines go in, in session.md, leaving the rest of the group to the
 markdown highlighting."
   (substitute *backquote-lookalike* #\` line))
 
-(defparameter *trace-gutter* " | "
+(defparameter *trace-gutter* (format nil "~c " #\BOX_DRAWINGS_LIGHT_QUADRUPLE_DASH_VERTICAL)
   "What starts every trace line, so a run of them stands out as one column
-between its fences in the session log.")
+between its fences in the session log. A light dotted bar rather than |,
+which markdown reads as a table and draws the eye.")
 
 (defun sp-print-grey-line (state line)
   "LINE behind *TRACE-GUTTER*, greyed and terminated, without backquotes."
