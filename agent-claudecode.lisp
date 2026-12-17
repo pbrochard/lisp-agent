@@ -584,7 +584,7 @@ some other kind. Many thinking deltas arrive genuinely empty."
 
 (defun init-trace-line (event)
   (let ((tools (gethash "tools" event)))
-    (format nil "  ⚙ init~@[ · model ~a~]~@[ · cwd ~a~]~@[ · ~a tools~]"
+    (format nil "⚙ init~@[ · model ~a~]~@[ · cwd ~a~]~@[ · ~a tools~]"
             (gethash "model" event)
             (gethash "cwd" event)
             (and (vectorp tools) (length tools)))))
@@ -653,9 +653,13 @@ the trace lines go in, in session.md, leaving the rest of the group to the
 markdown highlighting."
   (substitute *backquote-lookalike* #\` line))
 
+(defparameter *trace-gutter* " | "
+  "What starts every trace line, so a run of them stands out as one column
+between its fences in the session log.")
+
 (defun sp-print-grey-line (state line)
-  "LINE greyed and terminated, without backquotes."
-  (let ((line (without-backquotes line)))
+  "LINE behind *TRACE-GUTTER*, greyed and terminated, without backquotes."
+  (let ((line (concatenate 'string *trace-gutter* (without-backquotes line))))
     (sp-write state (format nil "~a~%" (grey line)) (format nil "~a~%" line))))
 
 (defun sp-begin-trace-group (state)
@@ -734,14 +738,14 @@ ended in the middle of."
                    (flush-text!)
                    (blank-line)
                    (sp-print-grey-line state
-                    (format nil "  ⤷ [~a] ~a" name clean))
+                    (format nil "⤷ [~a] ~a" name clean))
                    (finish-output))))
              (tool-use (name block)
                (sp-remember-call state block)
                (record-tool-use name block)
                (when *verbose*
                  (trace-line
-                  (format nil "  ⚒ ~@[[~a] ~]~a" name
+                  (format nil "⚒ ~@[[~a] ~]~a" name
                           (format-tool-use block)))))
              (tool-result (name block)
                (let ((tool-name
@@ -759,7 +763,7 @@ ended in the middle of."
                           (one-line (tool-result-text block)
                            *verbose-result-width*)))
                      (trace-line
-                      (format nil "  ⤶ ~@[[~a] ~]~a~:[~; failed~]: ~a" name
+                      (format nil "⤶ ~@[[~a] ~]~a~:[~; failed~]: ~a" name
                               tool-name
                               (json-true-p (gethash "is_error" block))
                               (if (zerop (length text))
