@@ -59,6 +59,33 @@ if docker container inspect "$CONTAINER" > /dev/null 2>&1; then
 	exit 1
 fi
 
+# Named sessions that have run here: a running or left-over data-NAME/, or a
+# data-history/data-NAME-DATE/ (the main session's is data-history/data-DATE/).
+known_session_names() {
+	local DIR NAME
+	for DIR in data-*/ data-history/data-*/; do
+		[ -d "$DIR" ] || continue
+		NAME=$(basename "$DIR")
+		NAME=${NAME#data-}
+		[[ "$NAME" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T ]] && continue
+		NAME=$(sed -E 's/-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+$//' <<< "$NAME")
+		[ "$NAME" = history ] || echo "$NAME"
+	done | sort -u
+}
+
+# A mistyped name (thrid for third) would otherwise silently start a new
+# session beside the intended one.
+confirm_new_session_name() {
+	local KNOWN ANSWER
+	KNOWN=$(known_session_names)
+	grep -qxF -- "$SESSION" <<< "$KNOWN" && return
+	KNOWN=$(echo $KNOWN | sed 's/ /, /g')
+	read -r -p "New session name \"$SESSION\" (known: ${KNOWN:-none}). Start it? [y/N] " ANSWER
+	[[ "$ANSWER" =~ ^[yY] ]] || exit 1
+}
+
+[ "$SESSION" = "$MAIN_SESSION" ] || confirm_new_session_name
+
 mkdir -p "$DATA_DIR"
 DATA_PATH=$(ls -ld "$DATA_DIR" | awk '{print $9, $10, $11}')
 echo "Running session $SESSION ($CONTAINER) in: $DATA_PATH"
