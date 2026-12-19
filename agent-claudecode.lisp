@@ -365,6 +365,21 @@ alphabetically."
                   (rank-b nil)
                   (t (string< a b)))))))
 
+(defun tool-description (block width)
+  "A tool_use BLOCK's own description argument on one line cut off at WIDTH,
+or NIL when the tool takes none. The call's entry and its result's both carry
+it, since a long body can sit between the two."
+  (let* ((input (gethash "input" block))
+         (description (and (hash-table-p input) (gethash "description" input))))
+    (and description
+         (one-line (render-value description) width))))
+
+(defun keys-shown-in-body (input)
+  "The arguments a call's body lists: all of them but \"description\", which
+is already on the headline."
+  (and (hash-table-p input)
+       (remove "description" (tool-input-keys input) :test #'equal)))
+
 (defparameter *trace-args-indent* "    "
   "What a call's arguments are indented by on the line below its description.")
 
@@ -383,7 +398,7 @@ key=\"value\" pairs on one line, or, when the call says what it is for, the
 name with that description in brackets, and the arguments on a line of their
 own below, where a long command can't push the description out of sight."
   (let ((name (gethash "name" block))
-        (description (tool-description block))
+        (description (tool-description block *verbose-value-width*))
         (args (tool-arg-strings (gethash "input" block) *verbose-value-width*)))
     (if description
         (cons (format nil "~a [~a]" name description)
@@ -580,21 +595,6 @@ colours a value as something it is not."
     ((member key '("content" "new_string" "old_string") :test #'equal)
      (language-for-path (gethash "file_path" input)))))
 
-(defun tool-description (block)
-  "A tool_use BLOCK's own description argument on one line, or NIL when the
-tool takes none. The call's entry and its result's both carry it, since a
-long body can sit between the two."
-  (let* ((input (gethash "input" block))
-         (description (and (hash-table-p input) (gethash "description" input))))
-    (and description
-         (one-line (render-value description) *tool-history-value-width*))))
-
-(defun keys-shown-in-body (input)
-  "The arguments a call's body lists: all of them but \"description\", which
-is already on the headline."
-  (and (hash-table-p input)
-       (remove "description" (tool-input-keys input) :test #'equal)))
-
 (defun labelled-arg-lines (key input)
   (let ((value (gethash key input)))
     (cons (format nil "~a:" key)
@@ -616,7 +616,7 @@ is written as the bare command: the headline already names the tool, so a
    (tool-history-entry
     (format nil "`~a` ~@[*~a* ~]**~a**~@[ — ~a~]"
             (tool-history-time) subagent-name (gethash "name" block)
-            (tool-description block))
+            (tool-description block *tool-history-value-width*))
     (tool-use-body (gethash "input" block)))))
 
 (defun record-tool-result (subagent-name tool-name description block)
@@ -851,7 +851,8 @@ complete."
 
 (defun sp-remember-call (state block)
   (setf (gethash (gethash "id" block) (sp-tool-names state)) (gethash "name" block)
-        (gethash (gethash "id" block) (sp-tool-descriptions state)) (tool-description block)))
+        (gethash (gethash "id" block) (sp-tool-descriptions state))
+        (tool-description block *tool-history-value-width*)))
 
 (defun make-stream-printer ()
   "Return (values ON-EVENT FLUSH-REMAINING-OUTPUT) for CALL-CLAUDE. ON-EVENT
