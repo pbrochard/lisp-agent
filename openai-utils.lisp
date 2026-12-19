@@ -1,6 +1,6 @@
 (defpackage :openai-utils
   (:use :cl :utils)
-  (:export #:execute #:get-usage #:deepseek-balance #:openai-usage #:mistral-account #:format-usage-tokens #:print-usage-tokens))
+  (:export #:execute #:message-text #:get-usage #:deepseek-balance #:openai-usage #:mistral-account #:format-usage-tokens #:print-usage-tokens))
 
 (in-package :openai-utils)
 
@@ -20,6 +20,19 @@
     (obj "role" "tool"
          "tool_call_id" (gethash "id" tool-call)
          "content" result)))
+
+(defun message-text (message)
+  "The answer text of an assistant MESSAGE. Its content is either a string
+or, from a reasoning model like Mistral's, a vector of chunks where only the
+\"text\" ones are the answer and the \"thinking\" ones are left out."
+  (let ((content (gethash "content" message)))
+    (if (stringp content)
+        content
+        (with-output-to-string (out)
+          (when (vectorp content)
+            (loop for chunk across content
+                  when (equal (gethash "type" chunk) "text")
+                    do (write-string (gethash "text" chunk) out)))))))
 
 ;;; --- account usage & balance ------------------------------------------
 ;;; What an account has spent is not one API across these three providers:
