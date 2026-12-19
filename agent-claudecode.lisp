@@ -568,28 +568,27 @@ string or names nothing recognised."
         (t (cdr (assoc (file-extension-of name) *language-by-extension*
                        :test #'equal)))))))
 
-(defun longest-backtick-run (lines)
-  (let ((longest 0))
-    (dolist (line lines longest)
-      (loop with run = 0
-            for ch across line
-            do (if (char= ch #\`)
-                   (setf run (1+ run) longest (max longest run))
-                   (setf run 0))))))
+(defparameter *backquote-lookalike* #\MODIFIER_LETTER_GRAVE_ACCENT
+  "What a trace line or a tool history entry shows instead of a backquote.")
 
-(defun fence-marker (lines)
-  "A fence long enough that LINES cannot close the block early -- content
-that is itself markdown, a README or this very file, otherwise spills out."
-  (make-string (max 3 (1+ (longest-backtick-run lines))) :initial-element #\`))
+(defun without-backquotes (line)
+  "LINE with its backquotes replaced by a lookalike. A trace line or a
+history body is cut at any width, so its backquotes come unpaired, and a
+markdown highlighter following the file as it grows (batcat in
+follow-claude-tools.sh, session.md's viewer) takes them for the start of
+inline code or the end of the fenced block, colouring everything after them
+wrongly. Built with MAP rather than SUBSTITUTE, which keeps LINE's type: the
+lookalike does not fit in the BASE-STRING that FORMAT NIL makes of plain
+ASCII."
+  (map 'string (lambda (ch) (if (char= ch #\`) *backquote-lookalike* ch)) line))
 
 (defun fenced (lines &optional language)
   "LINES as a markdown fenced code block, tagged with LANGUAGE when one is
 known. Fenced rather than indented because an indented block may not
 interrupt a paragraph, which left every body folded into its headline."
-  (let ((fence (fence-marker lines)))
-    (append (list (concatenate 'string fence (or language "")))
-            lines
-            (list fence))))
+  (append (list (concatenate 'string "```" (or language "")))
+          (mapcar #'without-backquotes lines)
+          (list "```")))
 
 (defun tool-history-entry (headline body-lines)
   "A HEADLINE saying what happened, with the command or output on the lines
@@ -626,14 +625,23 @@ is written as the bare command: the headline already names the tool, so a
       ((equal keys '("command")) (tool-value-lines (gethash "command" input) "bash"))
       (t (loop for key in keys append (labelled-arg-lines key input))))))
 
+(defun history-headline (subagent-name tool-name description &optional outcome)
+  "An entry's headline: the time, who called TOOL-NAME, its DESCRIPTION in
+brackets as on the terminal trace, and the OUTCOME of a result. The
+backquotes the agent wrote in a name or a description, cut at any width, are
+replaced like a body's; only the time's are kept."
+  (format nil "`~a` ~a" (tool-history-time)
+          (without-backquotes
+           (format nil "~@[*~a* ~]**~a**~@[ [~a]~]~@[ ⤶ ~a~]"
+                   subagent-name tool-name description outcome))))
+
 (defun record-tool-use (subagent-name block)
   "Write a tool call down: who called what, with its description in brackets
 as on the terminal trace, and what it was handed."
   (append-tool-history
    (tool-history-entry
-    (format nil "`~a` ~@[*~a* ~]**~a**~@[ [~a]~]"
-            (tool-history-time) subagent-name (gethash "name" block)
-            (tool-description block *tool-history-value-width*))
+    (history-headline subagent-name (gethash "name" block)
+                      (tool-description block *tool-history-value-width*))
     (tool-use-body (gethash "input" block)))))
 
 (defun record-tool-result (subagent-name tool-name description block)
@@ -644,9 +652,8 @@ came back."
   (let ((lines (history-lines (tool-result-text block) *tool-history-result-width*)))
     (append-tool-history
      (tool-history-entry
-      (format nil "`~a` ~@[*~a* ~]**~a**~@[ [~a]~] ⤶ ~:[result~;failed~]"
-              (tool-history-time) subagent-name tool-name description
-              (json-true-p (gethash "is_error" block)))
+      (history-headline subagent-name tool-name description
+                        (if (json-true-p (gethash "is_error" block)) "failed" "result"))
       (fenced (or lines (list "(no output)")))))))
 
 (defun subagent-spawning-tool-p (name)
@@ -759,16 +766,6 @@ sequence that could still complete across the next chunk."
                     (write-string full out :start i :end end)
                     (setf i end))
                    (t (write-char (char full i) out) (incf i))))))))
-
-(defparameter *backquote-lookalike* #\MODIFIER_LETTER_GRAVE_ACCENT
-  "What a trace line shows instead of a backquote.")
-
-(defun without-backquotes (line)
-  "LINE with its backquotes replaced by a lookalike. A trace line is cut at
-any width, so its backquotes come unpaired and could close the fenced block
-the trace lines go in, in session.md, leaving the rest of the group to the
-markdown highlighting."
-  (substitute *backquote-lookalike* #\` line))
 
 (defparameter *trace-gutter* (format nil "~c " #\BOX_DRAWINGS_LIGHT_QUADRUPLE_DASH_VERTICAL)
   "What starts every trace line, so a run of them stands out as one column
