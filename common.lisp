@@ -2,7 +2,7 @@
   (:use :cl :utils :cl-ansi-text :uiop)
   (:export #:SYSTEM-PROMPT #:*CURRENT-RUN-FN* #:*current-model* #:*MEMORY-FILE* #:*SYSTEM-MESSAGE* #:SEP #:PRINT-SEP #:RECALL
 		   #:REMEMBER #:FORGET-MEM #:FORGET-ALL #:BASH #:CD #:LS #:SET-STATUS #:STATUS-THINKING #:STATUS-OK #:print-model-ids #:model-id
-		   #:RVI #:*SESSION-LOG* #:GET-PROMPT #:EP #:RP #:P #:ENP #:NP #:R #:HELP #:REMEMBER-AGENT #:RECALL-AGENT #:USE-RECORDED-AGENT #:RECORDED-AGENT-NAME #:TIMINGS #:PRINT-RUN-FOOTER #:*SECTION-SEP* #:INSTANCE-NAME
+		   #:RVI #:*SESSION-LOG* #:GET-PROMPT #:EP #:RP #:P #:ENP #:NP #:R #:HELP #:REMEMBER-AGENT #:RECALL-AGENT #:USE-RECORDED-AGENT #:RECORDED-AGENT-NAME #:TIMINGS #:PRINT-RUN-FOOTER #:*SECTION-SEP* #:SESSION-NAME
 		   #:HANDOFF #:PICKUP)
   (:nicknames :c :co))
 
@@ -421,14 +421,23 @@ or NIL for an agent without an effort setting."
          (effort (and package (find-symbol "*EFFORT*" package))))
     (and effort (boundp effort) (or (symbol-value effort) "default"))))
 
-(defun instance-name ()
-  "The session name given to run.sh -i, or NIL for the default session."
-  (let ((name (uiop:getenv "AGENT_INSTANCE")))
-    (and name (plusp (length name)) name)))
+(defparameter *main-session* "main"
+  "The name of the session run.sh starts when given none.")
+
+(defun session-name ()
+  "The name of this session, given to run.sh: *MAIN-SESSION* when it was
+given none, or for a container started before run.sh passed it on."
+  (let ((name (uiop:getenv "AGENT_SESSION_NAME")))
+    (if (and name (plusp (length name))) name *main-session*)))
+
+(defun named-session ()
+  "This session's name, or NIL for the main session."
+  (let ((name (session-name)))
+    (and (string/= name *main-session*) name)))
 
 (defun prompt-header ()
   "The line written above a marker: when the slot was opened, the session
-when it is not the default one, and the agent, model and effort the prompt
+when it is not the main one, and the agent, model and effort the prompt
 will run with."
   (format nil "~a~a ~@[[~a] ~]~a:~a~@[ ~a~]"
           *prompt-header-prefix*
@@ -436,7 +445,7 @@ will run with."
                                         :format '((:year 4) #\- (:month 2) #\- (:day 2) #\Space
                                                   (:hour 2) #\: (:min 2))
                                         :timezone (display-timezone))
-          (instance-name) (recorded-agent-name) *current-model* (recorded-agent-effort)))
+          (named-session) (recorded-agent-name) *current-model* (recorded-agent-effort)))
 
 (defun prompt-header-p (line)
   "True when LINE starts the way PROMPT-HEADER does: the header prefix, then
@@ -658,7 +667,7 @@ right under the notes."
 (defalias r edit-run-new-prompt)
 
 ;;; --- handing work to another session ---------------------------------------
-;;; Sessions started with run.sh -i share the home but not /agent/data, so
+;;; Sessions started with run.sh NAME share the home but not /agent/data, so
 ;;; what one hands the other goes through a note in the shared home: HANDOFF
 ;;; has the current agent write it, PICKUP has the other session's read it.
 

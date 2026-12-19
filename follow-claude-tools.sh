@@ -10,8 +10,14 @@ cls() {
 	tput cup 0 0 2>/dev/null
 }
 
-# ./follow-claude-tools.sh [NAME]: NAME is the session given to run.sh -i.
-TOOLS_FILE="$(pwd)/data${1:+-$1}/claudecode-tools.md"
+# ./follow-claude-tools.sh [NAME]: the tool trace of the session started
+# with ./run.sh NAME, of the main one without NAME.
+SESSION=${1:-main}
+if [ "$SESSION" = main ]; then
+	TOOLS_FILE="$(pwd)/data/claudecode-tools.md"
+else
+	TOOLS_FILE="$(pwd)/data-$SESSION/claudecode-tools.md"
+fi
 
 cls
 echo "Following logs in $TOOLS_FILE"

@@ -1,34 +1,45 @@
 #! /bin/bash
 
-# ./run.sh [-i NAME] [ENTRYPOINT]
+# ./run.sh [-e ENTRYPOINT] [NAME]
 #
-# -i NAME starts one more session beside the default one: its own
-# container, keyproxy, network, data-NAME/ and clipboard-NAME/, sharing
-# home/ (so ~/.claude, its memory, ~/src) with every other session. Without
-# -i, the names are the plain ones they always were.
+#   ./run.sh                 the main session
+#   ./run.sh second          the session named second, beside the main one
+#   ./run.sh -e /bin/bash    the main session, with /bin/bash as entry point
+#
+# Each session has its own container, keyproxy, network, data and
+# clipboard, and shares home/ (so ~/.claude, its memory, ~/src) with every
+# other one. The main session keeps the plain names they always had
+# (lisp-agent, data/...), a named one adds -NAME to them (lisp-agent-second,
+# data-second/...).
 
 usage() {
-	echo "Usage: $0 [-i NAME] [ENTRYPOINT]" >&2
+	echo "Usage: $0 [-e ENTRYPOINT] [NAME]" >&2
 	exit 1
 }
 
-INSTANCE=""
-while getopts "i:" opt; do
-	case $opt in
-		i) INSTANCE=$OPTARG ;;
-		*) usage ;;
+MAIN_SESSION=main
+SESSION=""
+ENTRYPOINT=""
+while [ $# -gt 0 ]; do
+	case $1 in
+		-e) [ $# -ge 2 ] || usage; ENTRYPOINT=$2; shift 2 ;;
+		-*) usage ;;
+		*) [ -z "$SESSION" ] || usage; SESSION=$1; shift ;;
 	esac
 done
-shift $((OPTIND - 1))
-ENTRYPOINT=$1
+SESSION=${SESSION:-$MAIN_SESSION}
 
 # Docker container and network names, and a directory name here.
-if [ -n "$INSTANCE" ] && ! [[ "$INSTANCE" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
-	echo "Instance name must match [a-z0-9][a-z0-9_-]*: $INSTANCE" >&2
+if ! [[ "$SESSION" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
+	echo "Session name must match [a-z0-9][a-z0-9_-]*: $SESSION" >&2
 	exit 1
 fi
 
-SUFFIX=${INSTANCE:+-$INSTANCE}
+if [ "$SESSION" = "$MAIN_SESSION" ]; then
+	SUFFIX=""
+else
+	SUFFIX=-$SESSION
+fi
 CONTAINER=lisp-agent$SUFFIX
 KEYPROXY=keyproxy$SUFFIX
 NETWORK=lisp-agent-net$SUFFIX
@@ -39,13 +50,13 @@ CLIPBOARD_DIR=clipboard$SUFFIX
 # keyproxy and network of the session already running under this name, and
 # move its data/ to data-history/ on exit.
 if docker container inspect "$CONTAINER" > /dev/null 2>&1; then
-	echo "$CONTAINER is already running; pick another name: $0 -i NAME" >&2
+	echo "Session $SESSION is already running ($CONTAINER); pick another name: $0 NAME" >&2
 	exit 1
 fi
 
 mkdir -p "$DATA_DIR"
 DATA_PATH=$(ls -ld "$DATA_DIR" | awk '{print $9, $10, $11}')
-echo "Running session $CONTAINER in: $DATA_PATH"
+echo "Running session $SESSION ($CONTAINER) in: $DATA_PATH"
 
 echo "____"
 
@@ -157,8 +168,8 @@ docker run -it --rm \
 	   --add-host=host.docker.internal:host-gateway \
 	   -e KEYPROXY_URL=http://keyproxy:8080 \
 	   -e CLAUDE_CODE_OAUTH_TOKEN=$CLAUDE_CODE_OAUTH_TOKEN \
-	   -e ENTRYPOINT=$ENTRYPOINT \
-	   -e AGENT_INSTANCE=$INSTANCE \
+	   -e "ENTRYPOINT=$ENTRYPOINT" \
+	   -e AGENT_SESSION_NAME=$SESSION \
 	   -v "$(pwd)/home:/home/user" \
 	   -v "$(pwd)/$DATA_DIR:/agent/data" \
 	   -v "$(pwd)/skills:/agent/skills" \

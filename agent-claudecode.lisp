@@ -138,16 +138,12 @@ locally by the CLI and carries no rate-limit payload of its own.")
 (defun read-session-id ()
   (read-first-line SESSION-FILE))
 
-;;; Sessions started with run.sh -i see each other's home but not each
+;;; Sessions started with run.sh NAME see each other's home but not each
 ;;; other's /agent/data: each publishes there the id it resumes, under its
 ;;; name, for another session to FORK.
 
 (defparameter *published-sessions-dir*
   (merge-pathnames ".local/state/lisp-agent/sessions/" (user-homedir-pathname)))
-
-(defun session-name ()
-  "This session's run.sh -i name, \"default\" for the one started without."
-  (or (instance-name) "default"))
 
 (defun published-session-file (name)
   (merge-pathnames (make-pathname :name name) *published-sessions-dir*))
@@ -193,8 +189,8 @@ published under it when it is a session name."
 (defun fork (source)
   "Make the next run continue a copy of SOURCE's conversation, which this
 session then takes its own way while SOURCE's stays untouched. SOURCE is a
-session name -- run.sh -i NAME, \"default\" for the one started without,
-see SESSIONS -- or a session id. The conversation this session had is
+session name -- run.sh NAME, \"main\" for the one started without, see
+SESSIONS -- or a session id. The conversation this session had is
 printed, not deleted."
   (let ((id (source-session-id source))
         (previous (read-session-id)))
