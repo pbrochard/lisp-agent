@@ -166,6 +166,7 @@ cleanup() {
 	rm -f "$CLIPBOARD_DIR/clipboard" "$CLIPBOARD_DIR/.copying" "$CLIPBOARD_DIR"/.writing.*
 	docker rm -f "$KEYPROXY" > /dev/null 2>&1;
 	docker network rm "$NETWORK" > /dev/null 2>&1
+	[ -z "$PANE_TITLE" ] || tmux select-pane -t "$TMUX_PANE" -T "$PANE_TITLE"
 
 	DATE=$(date +%FT%T)
 	echo "Moving $DATA_DIR to data-history/$DATA_DIR-$DATE"
@@ -187,8 +188,15 @@ if [ "$(docker inspect -f '{{.State.Running}}' "$KEYPROXY" 2>/dev/null)" != "tru
 fi
 echo "$KEYPROXY up."
 
-# Tells the terminal windows of two sessions apart.
-printf '\033]0;%s\007' "$CONTAINER"
+# Tells the terminal windows, or the tmux panes, of two sessions apart. In
+# tmux the pane title is set by tmux itself rather than by an escape sequence,
+# which tmux would only read from the pane later and could apply after it.
+if [ -n "$TMUX" ]; then
+	PANE_TITLE=$(tmux display-message -p -t "$TMUX_PANE" '#{pane_title}')
+	tmux select-pane -t "$TMUX_PANE" -T "ai-$SESSION"
+else
+	printf '\033]0;%s\007' "$CONTAINER"
+fi
 
 # mongo-bridge.js and ollama-bridge.js run inside this container and relay
 # a local port to a service on the host (mongod, ollama serve). lisp-agent
