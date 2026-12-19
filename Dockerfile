@@ -19,7 +19,7 @@ FROM debian:trixie-slim
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends sbcl ca-certificates curl build-essential git jq vim \
 	lynx nodejs node-corepack node-gyp poppler-utils faketime openjdk-21-jdk-headless \
-	fd-find fzf wget shellcheck \
+	fd-find fzf wget shellcheck tmux \
 	&& rm -rf /var/lib/apt/lists/*
 
 RUN corepack enable
