@@ -16,9 +16,9 @@
 ;;;;
 ;;;; Tool history: every tool the CLI runs -- with its arguments and a
 ;;;; preview of its result -- is written to /agent/data/claudecode-tools.md
-;;;; as the turn happens, whether or not the verbose trace is on. The file is
-;;;; emptied at the start of each (run ...), so it always describes the
-;;;; current turn.
+;;;; as the turn happens, whether or not the verbose trace is on. Each
+;;;; (run ...) that used tools is closed by a rule, and the file is only
+;;;; emptied by (forget).
 ;;;;
 ;;;; Memory: Claude Code keeps its own session transcript on disk. We only
 ;;;; remember the session id between runs so --resume picks the same
@@ -442,8 +442,9 @@ description is what tells two of them apart."
 
 ;;; --- tool history ---------------------------------------------------------
 ;;; The trace scrolls past and, with *VERBOSE* off, is never shown at all, so
-;;; every tool is written down in a markdown file as the turn happens. The
-;;; file is truncated by RESET-TOOL-HISTORY at the start of each RUN.
+;;; every tool is written down in a markdown file as the turn happens. A RUN
+;;; that used tools is closed by END-TOOL-HISTORY-RUN's rule, and the file is
+;;; truncated by RESET-TOOL-HISTORY when the session is forgotten.
 
 (defparameter *tool-history-value-width* 2000
   "How much of a tool argument the history file keeps. Far wider than
@@ -479,14 +480,28 @@ take down the turn that is producing the output actually asked for."
                                          :if-does-not-exist :create)
        ,@body)))
 
+(defvar *tool-history-entries-since-rule-p* nil
+  "Whether an entry was written since the last rule closing a run, so a run
+calling no tool adds no rule under the one before.")
+
 (defun append-tool-history (entry)
   "Append ENTRY, followed by the blank line separating it from the next one."
+  (setf *tool-history-entries-since-rule-p* t)
   (with-tool-history (out)
     (format out "~a~%~%" entry)))
 
+(defun end-tool-history-run ()
+  "Close the tools of the run just finished with the session log's rule, so
+someone following the file sees where a prompt's work ends."
+  (when *tool-history-entries-since-rule-p*
+    (setf *tool-history-entries-since-rule-p* nil)
+    (with-tool-history (out)
+      (format out "~a~%~%" *log-rule*))))
+
 (defun reset-tool-history ()
-  "Truncate the history back to its heading, so a run's file holds that run's
-tools and nothing from the one before."
+  "Truncate the history back to its heading, for a forgotten session's
+tools not to sit above the next one's."
+  (setf *tool-history-entries-since-rule-p* nil)
   (with-tool-history (out :if-exists :supersede)
     (format out "# Claude Code tool history~%~%Run started ~a.~%~%"
             (tool-history-time +date-and-clock-format+))))
@@ -1257,7 +1272,8 @@ rate-limit payload of its own, hence *LAST-RATE-LIMIT*."
   (multiple-value-bind (on-event flush-remaining-output) (make-stream-printer)
     (multiple-value-bind (text session-id cost rate-limit usage)
         (with-timing ((recorded-agent-name))
-            (call-claude prompt on-event :persist t))
+          (unwind-protect (call-claude prompt on-event :persist t)
+            (end-tool-history-run)))
       (funcall flush-remaining-output)
       (unless session-id
         ;; The CLI answered without a session id: it failed before the model
