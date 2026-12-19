@@ -181,12 +181,20 @@ restore_tmux_names() {
 	fi
 }
 
-# Detached, so the agent's own window keeps the focus; inserted right after it.
+# Detached, so the agent's own window keeps the focus. Numbered N+10 when the
+# agent's window is N, so both are easy to reach by number; right after the
+# agent's window when that index is already taken.
 open_tmux_tools_window() {
-	local AGENT_WINDOW
-	AGENT_WINDOW=$(tmux display-message -p -t "$TMUX_PANE" '#{window_id}')
-	TOOLS_WINDOW=$(tmux new-window -d -a -t "$AGENT_WINDOW" -P -F '#{window_id}' \
-		-n "ai-$SESSION-tools" -c "$(pwd)" "./follow-claude-tools.sh $SESSION")
+	local AGENT_WINDOW AGENT_SESSION AGENT_INDEX
+	read -r AGENT_WINDOW AGENT_SESSION AGENT_INDEX <<< \
+		"$(tmux display-message -p -t "$TMUX_PANE" '#{window_id} #{session_id} #{window_index}')"
+	TOOLS_WINDOW=$(new_tmux_tools_window -t "$AGENT_SESSION:$((AGENT_INDEX + 10))" 2> /dev/null \
+		|| new_tmux_tools_window -a -t "$AGENT_WINDOW")
+}
+
+new_tmux_tools_window() {
+	tmux new-window -d "$@" -P -F '#{window_id}' \
+		-n "ai-$SESSION-tools" -c "$(pwd)" "./follow-claude-tools.sh $SESSION"
 }
 
 cleanup() {
