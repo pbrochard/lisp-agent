@@ -745,10 +745,71 @@ markdown highlighting."
 between its fences in the session log. A light dotted bar rather than |,
 which markdown reads as a table and draws the eye.")
 
+(defparameter *trace-width* 100
+  "The most characters a trace line takes, gutter included, so the trace of
+a session still fits when it shares a split screen with another.")
+
+(defun trace-text-width ()
+  "What a trace line has room for after *TRACE-GUTTER*."
+  (- *trace-width* (length *trace-gutter*)))
+
+(defun cut-to-width (line width)
+  "LINE cut to WIDTH characters, the last one an ellipsis when it was longer."
+  (if (> (length line) width)
+      (concatenate 'string (subseq line 0 (1- width)) "…")
+      line))
+
+(defun wrap-words (text width)
+  "TEXT, a single line, broken at its spaces into lines of at most WIDTH
+characters, a word longer than WIDTH split across as many as it needs."
+  (let ((lines '())
+        (current nil))
+    (flet ((end-line ()
+             (when current
+               (push current lines)
+               (setf current nil))))
+      (dolist (word (remove "" (uiop:split-string text :separator " ") :test #'string=))
+        (loop while (> (length word) width)
+              do (end-line)
+                 (push (subseq word 0 width) lines)
+                 (setf word (subseq word width)))
+        (cond ((null current) (setf current word))
+              ((<= (+ (length current) 1 (length word)) width)
+               (setf current (concatenate 'string current " " word)))
+              (t (end-line) (setf current word))))
+      (end-line))
+    (or (nreverse lines) (list ""))))
+
+(defun leading-spaces (line)
+  (or (position #\Space line :test-not #'char=) (length line)))
+
+(defun wrap-to-width (text width)
+  "TEXT's lines, each wrapped by WRAP-WORDS into lines of at most WIDTH
+characters that keep its indentation, so a list or a code block still reads
+as one."
+  (loop for line in (uiop:split-string (string-trim '(#\Newline)
+                                                    (substitute #\Space #\Tab (remove #\Return text)))
+                                       :separator '(#\Newline))
+        for indent = (min (leading-spaces line) (floor width 2))
+        for margin = (make-string indent :initial-element #\Space)
+        append (mapcar (lambda (part) (concatenate 'string margin part))
+                       (wrap-words (subseq line (leading-spaces line)) (- width indent)))))
+
 (defun sp-print-grey-line (state line)
   "LINE behind *TRACE-GUTTER*, greyed and terminated, without backquotes."
-  (let ((line (concatenate 'string *trace-gutter* (without-backquotes line))))
+  (let ((line (string-right-trim " " (concatenate 'string *trace-gutter* (without-backquotes line)))))
     (sp-write state (format nil "~a~%" (grey line)) (format nil "~a~%" line))))
+
+(defun sp-print-trace-line (state line)
+  "LINE as a single trace line, cut to *TRACE-WIDTH*: a tool call or result
+is only previewed here, the tool history file has it in full."
+  (sp-print-grey-line state (cut-to-width line (trace-text-width))))
+
+(defun sp-print-trace-text (state text)
+  "TEXT as trace lines wrapped to *TRACE-WIDTH*, each behind the gutter: a
+subagent's narration is read in full, not previewed."
+  (dolist (line (wrap-to-width text (trace-text-width)))
+    (sp-print-grey-line state line)))
 
 (defun sp-begin-trace-group (state)
   "Start a run of trace lines: apart from what precedes it on the terminal,
@@ -817,7 +878,7 @@ ended in the middle of."
                (if (sp-last-trace-p state)
                    (sp-ensure-line-start state)
                    (sp-begin-trace-group state))
-               (sp-print-grey-line state line)
+               (sp-print-trace-line state line)
                (finish-output))
              (subagent-block (key name block)
                (let ((clean (strip-terminal-control-chars (gethash key block))))
@@ -825,7 +886,7 @@ ended in the middle of."
                    (sp-end-trace-group state)
                    (flush-text!)
                    (blank-line)
-                   (sp-print-grey-line state
+                   (sp-print-trace-text state
                     (format nil "⤷ [~a] ~a" name clean))
                    (finish-output))))
              (tool-use (name block)
