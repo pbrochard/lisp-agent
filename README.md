@@ -30,7 +30,32 @@ To share work between sessions:
 - `(handoff "topic")` has the current agent write where its work stands to `~/src/claude-files/handoffs/topic.md`; in the other session, `(pickup "topic")` takes it over, and `(pickup)` lists the notes.
 - `(cc:fork "NAME")` makes the next run of this session continue a copy of session NAME's conversation (`"default"` for the one started without `-i`, or a session id), through the CLI's `--fork-session`, without touching NAME's conversation. `(cc:sessions)` lists the conversation each session resumes.
 
-Two sessions must not work in the same git checkout: give the second one a `git worktree`.
+Two sessions must not work in the same git checkout: give the second one a `git worktree`. The agent only follows that if it is told, so add this to your `~/.claude/CLAUDE.md`, inside the shared `home/` (adapt `~/src` to where your repos live):
+
+```markdown
+## Several lisp-agent sessions at once: one checkout each
+
+The user can run several lisp-agent sessions at the same time (`run.sh -i NAME`). They
+share this home, so `~/src`, `~/.claude` and its memory, while each keeps its own
+`/agent/data`. `$AGENT_INSTANCE` names the session you run in (empty for the default one).
+
+Two sessions must never work in the same git checkout: their edits, index and branch
+switches would collide. When a task needs a repo that another session is already working
+in, work in a worktree of it, `git worktree add ~/src/worktrees/<repo>-<topic> <branch>`
+(`-b <branch>` for a new one), never by switching the branch of the shared checkout. Adding
+a worktree leaves the other checkout untouched, so it needs no confirmation; removing one
+(`git worktree remove`) is a deletion and does. A new worktree has no `node_modules` or
+untracked config (`.env`…): install or copy what the task needs.
+
+If you can't tell whether another session uses a checkout, and it has uncommitted changes
+you didn't make in this task, ask before editing there.
+
+The other session may write to the shared memory while you run, and `MEMORY.md` is only
+read when a session starts: read it again when the user mentions something the other
+session learned.
+```
+
+Claude Code keeps its auto-memory in a folder per project under `~/.claude/projects/`. If a worktree gets a folder of its own there and you want it to share the memory of the repo it comes from, replace that folder's `memory` with a symlink to the repo's, and add a line saying so to the block above.
 
 # lisp-agent
 
