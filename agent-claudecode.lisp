@@ -627,10 +627,11 @@ is written as the bare command: the headline already names the tool, so a
       (t (loop for key in keys append (labelled-arg-lines key input))))))
 
 (defun record-tool-use (subagent-name block)
-  "Write a tool call down: who called what, and what it was handed."
+  "Write a tool call down: who called what, with its description in brackets
+as on the terminal trace, and what it was handed."
   (append-tool-history
    (tool-history-entry
-    (format nil "`~a` ~@[*~a* ~]**~a**~@[ — ~a~]"
+    (format nil "`~a` ~@[*~a* ~]**~a**~@[ [~a]~]"
             (tool-history-time) subagent-name (gethash "name" block)
             (tool-description block *tool-history-value-width*))
     (tool-use-body (gethash "input" block)))))
@@ -638,14 +639,14 @@ is written as the bare command: the headline already names the tool, so a
 (defun record-tool-result (subagent-name tool-name description block)
   "Write what a tool answered down as its own entry. Results arrive after
 their call and parallel calls interleave, so the headline repeats the tool's
-name and DESCRIPTION to say which call came back."
+name and DESCRIPTION, in brackets as on the terminal trace, to say which call
+came back."
   (let ((lines (history-lines (tool-result-text block) *tool-history-result-width*)))
     (append-tool-history
      (tool-history-entry
-      (format nil "`~a` ~@[*~a* ~]**~a** ⤶ ~:[result~;failed~]~@[ — ~a~]"
-              (tool-history-time) subagent-name tool-name
-              (json-true-p (gethash "is_error" block))
-              description)
+      (format nil "`~a` ~@[*~a* ~]**~a**~@[ [~a]~] ⤶ ~:[result~;failed~]"
+              (tool-history-time) subagent-name tool-name description
+              (json-true-p (gethash "is_error" block)))
       (fenced (or lines (list "(no output)")))))))
 
 (defun subagent-spawning-tool-p (name)
