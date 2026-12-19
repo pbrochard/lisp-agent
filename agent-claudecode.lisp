@@ -424,6 +424,17 @@ parts (text alongside an image, say), of which only the text can be shown."
   "True for a JSON true, which shasht parses as :TRUE rather than as T."
   (and (member value '(:true t)) t))
 
+(defun format-tool-result (tool-name description block)
+  "The trace line of a tool_result BLOCK: the TOOL-NAME of the call it
+answers, that call's DESCRIPTION in brackets when it gave one, and a preview of
+the output. Results come back in the order their calls finish, after every
+call of the batch, so the description is what tells two of them apart."
+  (let ((text (one-line (tool-result-text block) *verbose-result-width*)))
+    (format nil "~a~@[ [~a]~]~:[~; failed~]: ~a"
+            tool-name description
+            (json-true-p (gethash "is_error" block))
+            (if (zerop (length text)) "(no output)" text))))
+
 ;;; --- tool history ---------------------------------------------------------
 ;;; The trace scrolls past and, with *VERBOSE* off, is never shown at all, so
 ;;; every tool is written down in a markdown file as the turn happens. The
@@ -914,27 +925,15 @@ ended in the middle of."
                    (trace-line (format nil "⚒ ~@[[~a] ~]~a" name headline))
                    (mapc #'trace-line arg-lines))))
              (tool-result (name block)
-               (let ((tool-name
-                      (or
-                       (gethash (gethash "tool_use_id" block)
-                                (sp-tool-names state))
-                       "tool")))
-                 (record-tool-result name tool-name
-                  (gethash (gethash "tool_use_id" block)
-                           (sp-tool-descriptions state))
-                  block)
+               (let* ((id (gethash "tool_use_id" block))
+                      (tool-name (or (gethash id (sp-tool-names state)) "tool"))
+                      (description (gethash id (sp-tool-descriptions state))))
+                 (record-tool-result name tool-name description block)
                  (when (and *verbose*
                             (not (subagent-report-already-shown-p tool-name block)))
-                   (let ((text
-                          (one-line (tool-result-text block)
-                           *verbose-result-width*)))
-                     (trace-line
-                      (format nil "⤶ ~@[[~a] ~]~a~:[~; failed~]: ~a" name
-                              tool-name
-                              (json-true-p (gethash "is_error" block))
-                              (if (zerop (length text))
-                                  "(no output)"
-                                  text)))))))
+                   (trace-line
+                    (format nil "⤶ ~@[[~a] ~]~a" name
+                            (format-tool-result tool-name description block))))))
              (remember-subagent (block)
                (when (subagent-spawning-tool-p (gethash "name" block))
                  (let* ((input (gethash "input" block))
