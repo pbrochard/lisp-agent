@@ -34,6 +34,11 @@ if ! [[ "$SESSION" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
 	echo "Session name must match [a-z0-9][a-z0-9_-]*: $SESSION" >&2
 	exit 1
 fi
+# Its data-history would be the directory every session's data is moved to.
+if [ "$SESSION" = history ]; then
+	echo "Session name history is reserved: data-history holds the past sessions' data" >&2
+	exit 1
+fi
 
 if [ "$SESSION" = "$MAIN_SESSION" ]; then
 	SUFFIX=""
