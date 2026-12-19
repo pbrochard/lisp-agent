@@ -161,12 +161,32 @@ rm -f "$CLIPBOARD_DIR/clipboard" "$CLIPBOARD_DIR/.copying" "$CLIPBOARD_DIR"/.wri
 relay_clipboard &
 RELAY_PID=$!
 
+# rename-window also turns the window's automatic-rename off, so its own
+# setting is saved and put back too (unset when it only inherited the global one).
+name_tmux_pane_and_window() {
+	PANE_TITLE=$(tmux display-message -p -t "$TMUX_PANE" '#{pane_title}')
+	WINDOW_NAME=$(tmux display-message -p -t "$TMUX_PANE" '#{window_name}')
+	WINDOW_AUTOMATIC_RENAME=$(tmux show-options -wqv -t "$TMUX_PANE" automatic-rename)
+	tmux select-pane -t "$TMUX_PANE" -T "ai-$SESSION"
+	tmux rename-window -t "$TMUX_PANE" "ai-$SESSION"
+}
+
+restore_tmux_names() {
+	tmux select-pane -t "$TMUX_PANE" -T "$PANE_TITLE"
+	tmux rename-window -t "$TMUX_PANE" "$WINDOW_NAME"
+	if [ -n "$WINDOW_AUTOMATIC_RENAME" ]; then
+		tmux set-option -w -t "$TMUX_PANE" automatic-rename "$WINDOW_AUTOMATIC_RENAME"
+	else
+		tmux set-option -w -u -t "$TMUX_PANE" automatic-rename
+	fi
+}
+
 cleanup() {
 	kill $RELAY_PID 2> /dev/null
 	rm -f "$CLIPBOARD_DIR/clipboard" "$CLIPBOARD_DIR/.copying" "$CLIPBOARD_DIR"/.writing.*
 	docker rm -f "$KEYPROXY" > /dev/null 2>&1;
 	docker network rm "$NETWORK" > /dev/null 2>&1
-	[ -z "$PANE_TITLE" ] || tmux select-pane -t "$TMUX_PANE" -T "$PANE_TITLE"
+	[ -z "$PANE_TITLE" ] || restore_tmux_names
 
 	DATE=$(date +%FT%T)
 	echo "Moving $DATA_DIR to data-history/$DATA_DIR-$DATE"
@@ -188,12 +208,12 @@ if [ "$(docker inspect -f '{{.State.Running}}' "$KEYPROXY" 2>/dev/null)" != "tru
 fi
 echo "$KEYPROXY up."
 
-# Tells the terminal windows, or the tmux panes, of two sessions apart. In
-# tmux the pane title is set by tmux itself rather than by an escape sequence,
-# which tmux would only read from the pane later and could apply after it.
+# Tells the terminal windows, or the tmux panes and windows, of two sessions
+# apart. In tmux the pane title is set by tmux itself rather than by an escape
+# sequence, which tmux would only read from the pane later and could apply
+# after it.
 if [ -n "$TMUX" ]; then
-	PANE_TITLE=$(tmux display-message -p -t "$TMUX_PANE" '#{pane_title}')
-	tmux select-pane -t "$TMUX_PANE" -T "ai-$SESSION"
+	name_tmux_pane_and_window
 else
 	printf '\033]0;%s\007' "$CONTAINER"
 fi
