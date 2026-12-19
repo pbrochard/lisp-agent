@@ -181,12 +181,21 @@ restore_tmux_names() {
 	fi
 }
 
+# Detached, so the agent's own window keeps the focus; inserted right after it.
+open_tmux_tools_window() {
+	local AGENT_WINDOW
+	AGENT_WINDOW=$(tmux display-message -p -t "$TMUX_PANE" '#{window_id}')
+	TOOLS_WINDOW=$(tmux new-window -d -a -t "$AGENT_WINDOW" -P -F '#{window_id}' \
+		-n "ai-$SESSION-tools" -c "$(pwd)" "./follow-claude-tools.sh $SESSION")
+}
+
 cleanup() {
 	kill $RELAY_PID 2> /dev/null
 	rm -f "$CLIPBOARD_DIR/clipboard" "$CLIPBOARD_DIR/.copying" "$CLIPBOARD_DIR"/.writing.*
 	docker rm -f "$KEYPROXY" > /dev/null 2>&1;
 	docker network rm "$NETWORK" > /dev/null 2>&1
 	[ -z "$PANE_TITLE" ] || restore_tmux_names
+	[ -z "$TOOLS_WINDOW" ] || tmux kill-window -t "$TOOLS_WINDOW" 2> /dev/null
 
 	DATE=$(date +%FT%T)
 	echo "Moving $DATA_DIR to data-history/$DATA_DIR-$DATE"
@@ -214,6 +223,7 @@ echo "$KEYPROXY up."
 # after it.
 if [ -n "$TMUX" ]; then
 	name_tmux_pane_and_window
+	open_tmux_tools_window
 else
 	printf '\033]0;%s\007' "$CONTAINER"
 fi
