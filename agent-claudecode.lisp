@@ -689,9 +689,12 @@ some other kind. Many thinking deltas arrive genuinely empty."
   (tool-names (make-hash-table :test #'equal))
   (tool-descriptions (make-hash-table :test #'equal))
   (last-trace-p nil)
-  (streamed-p nil))
+  (streamed-p nil)
+  (rule-last-p t))                ; nothing but newlines since RUN's opening rule or the last section-sep
 
 (defun sp-track (state str)
+  (when (find #\Newline str :test-not #'char=)
+    (setf (sp-rule-last-p state) nil))
   (loop for ch across str
         do (setf (sp-trailing-newlines state)
                  (if (char= ch #\Newline)
@@ -846,7 +849,8 @@ renders a stream_event live: grey for thinking, plain for the reply text, and
 -- with *VERBOSE* on -- a grey line per tool call and per tool result, each
 run of them fenced in the session log. Each text block opens with
 *SECTION-SEP*, one blank line on either side on the terminal, so the reply
-stands apart from the thinking before it, and compact in the session log. FLUSH-REMAINING-OUTPUT
+stands apart from the thinking before it, and compact in the session log --
+unless nothing was shown since the one RUN opens with. FLUSH-REMAINING-OUTPUT
 runs once CALL-CLAUDE returns, to release a colour sequence the CLI's stream
 ended in the middle of."
   (let ((state (make-sp-state)))
@@ -855,9 +859,11 @@ ended in the middle of."
              (blank-line ()
                (sp-ensure-blank-line state))
              (section-sep ()
-               (sp-ensure-line-start state)
-               (print-rule (format nil "~v%~a~%~%" (- 2 (sp-trailing-newlines state)) *section-sep*))
-               (setf (sp-trailing-newlines state) 2))
+               (unless (sp-rule-last-p state)
+                 (sp-ensure-line-start state)
+                 (print-rule (format nil "~v%~a~%~%" (- 2 (sp-trailing-newlines state)) *section-sep*))
+                 (setf (sp-trailing-newlines state) 2
+                       (sp-rule-last-p state) t)))
              (flush-text! ()
                (sp-flush-text state))
              (delta (d)
@@ -1233,7 +1239,7 @@ rate-limit payload of its own, hence *LAST-RATE-LIMIT*."
       (set-status STATUS-OK)
       (return-from run nil)))
   (set-status STATUS-THINKING)
-  (print-terminal-and-log (format nil "* * *~%~%") "")
+  (print-rule (format nil "~a~%~%" *section-sep*))
   (multiple-value-bind (on-event flush-remaining-output) (make-stream-printer)
     (multiple-value-bind (text session-id cost rate-limit usage)
         (with-timing ((recorded-agent-name))
