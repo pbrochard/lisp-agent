@@ -425,15 +425,20 @@ parts (text alongside an image, say), of which only the text can be shown."
   (and (member value '(:true t)) t))
 
 (defun format-tool-result (tool-name description block)
-  "The trace line of a tool_result BLOCK: the TOOL-NAME of the call it
-answers, that call's DESCRIPTION in brackets when it gave one, and a preview of
-the output. Results come back in the order their calls finish, after every
-call of the batch, so the description is what tells two of them apart."
-  (let ((text (one-line (tool-result-text block) *verbose-result-width*)))
-    (format nil "~a~@[ [~a]~]~:[~; failed~]: ~a"
-            tool-name description
-            (json-true-p (gethash "is_error" block))
-            (if (zerop (length text)) "(no output)" text))))
+  "The trace lines of a tool_result BLOCK, laid out like its call's: the
+TOOL-NAME of the call it answers with a preview of the output as
+result=\"...\", or, when the call gave a DESCRIPTION, the name with that
+description in brackets and the result on a line of its own below. Results come
+back in the order their calls finish, after every call of the batch, so the
+description is what tells two of them apart."
+  (let ((headline (format nil "~a~@[ [~a]~]~:[~; failed~]"
+                          tool-name description
+                          (json-true-p (gethash "is_error" block))))
+        (result (format nil "result=\"~a\""
+                        (one-line (tool-result-text block) *verbose-result-width*))))
+    (if description
+        (list headline (format nil "~a~a" *trace-args-indent* result))
+        (list (format nil "~a  ~a" headline result)))))
 
 ;;; --- tool history ---------------------------------------------------------
 ;;; The trace scrolls past and, with *VERBOSE* off, is never shown at all, so
@@ -931,9 +936,10 @@ ended in the middle of."
                  (record-tool-result name tool-name description block)
                  (when (and *verbose*
                             (not (subagent-report-already-shown-p tool-name block)))
-                   (trace-line
-                    (format nil "⤶ ~@[[~a] ~]~a" name
-                            (format-tool-result tool-name description block))))))
+                   (destructuring-bind (headline &rest result-lines)
+                       (format-tool-result tool-name description block)
+                     (trace-line (format nil "⤶ ~@[[~a] ~]~a" name headline))
+                     (mapc #'trace-line result-lines)))))
              (remember-subagent (block)
                (when (subagent-spawning-tool-p (gethash "name" block))
                  (let* ((input (gethash "input" block))
