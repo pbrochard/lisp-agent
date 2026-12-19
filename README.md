@@ -21,6 +21,17 @@ Environment="OLLAMA_HOST=172.17.0.1:11434"
 
 makes it reachable (`172.17.0.1` is the default Docker bridge gateway on Linux; confirm yours with `docker network inspect bridge`). `OLLAMA_HOST=0.0.0.0:11434` also works, at the cost of accepting connections from anything else that can reach the host, not just Docker.
 
+## Several sessions at once
+
+`./run.sh -i NAME` starts one more session beside the default one (`./run.sh` without `-i`). Each session has its own container (`lisp-agent-NAME`), its own keyproxy and network, its own `data-NAME/` (session.md, the claudecode session id) and its own `clipboard-NAME/`, so starting or leaving one never touches another. All of them share `home/`: `~/.claude` with its CLAUDE.md, memory and transcripts, and `~/src`. `./follow-claude-tools.sh NAME` follows a named session's tool trace, the prompt headers in its session.md show `[NAME]`, and its terminal title is `lisp-agent-NAME`.
+
+To share work between sessions:
+
+- `(handoff "topic")` has the current agent write where its work stands to `~/src/claude-files/handoffs/topic.md`; in the other session, `(pickup "topic")` takes it over, and `(pickup)` lists the notes.
+- `(cc:fork "NAME")` makes the next run of this session continue a copy of session NAME's conversation (`"default"` for the one started without `-i`, or a session id), through the CLI's `--fork-session`, without touching NAME's conversation. `(cc:sessions)` lists the conversation each session resumes.
+
+Two sessions must not work in the same git checkout: give the second one a `git worktree`.
+
 # lisp-agent
 
 > "LISP is the language for AI." — my professor, circa 2000

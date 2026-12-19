@@ -10,8 +10,11 @@ cls() {
 	tput cup 0 0 2>/dev/null
 }
 
+# ./follow-claude-tools.sh [NAME]: NAME is the session given to run.sh -i.
+TOOLS_FILE="$(pwd)/data${1:+-$1}/claudecode-tools.md"
+
 cls
-echo "Following logs in $(pwd)/data/claudecode-tools.md"
+echo "Following logs in $TOOLS_FILE"
 echo "____"
 
-tail -F -n 0 $(pwd)/data/claudecode-tools.md | batcat --paging=never --language=md --unbuffered --plain
+tail -F -n 0 "$TOOLS_FILE" | batcat --paging=never --language=md --unbuffered --plain

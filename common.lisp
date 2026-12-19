@@ -2,7 +2,8 @@
   (:use :cl :utils :cl-ansi-text :uiop)
   (:export #:SYSTEM-PROMPT #:*CURRENT-RUN-FN* #:*current-model* #:*MEMORY-FILE* #:*SYSTEM-MESSAGE* #:SEP #:PRINT-SEP #:RECALL
 		   #:REMEMBER #:FORGET-MEM #:FORGET-ALL #:BASH #:CD #:LS #:SET-STATUS #:STATUS-THINKING #:STATUS-OK #:print-model-ids #:model-id
-		   #:RVI #:*SESSION-LOG* #:GET-PROMPT #:EP #:RP #:P #:ENP #:NP #:R #:HELP #:REMEMBER-AGENT #:RECALL-AGENT #:USE-RECORDED-AGENT #:RECORDED-AGENT-NAME #:TIMINGS #:PRINT-RUN-FOOTER #:*SECTION-SEP*)
+		   #:RVI #:*SESSION-LOG* #:GET-PROMPT #:EP #:RP #:P #:ENP #:NP #:R #:HELP #:REMEMBER-AGENT #:RECALL-AGENT #:USE-RECORDED-AGENT #:RECORDED-AGENT-NAME #:TIMINGS #:PRINT-RUN-FOOTER #:*SECTION-SEP* #:INSTANCE-NAME
+		   #:HANDOFF #:PICKUP)
   (:nicknames :c :co))
 
 (in-package :common)
@@ -160,7 +161,9 @@ says which agent it came up on. Returns the package now current."
      ("run"    . "send a prompt straight to the current agent: (run \"...\")")
      ("use"    . "make this agent the current one and report its model")
      ("forget" . "wipe this agent's conversation memory")
-     ("usage"   . "report this account's usage: cost, balance or tokens"))
+     ("usage"   . "report this account's usage: cost, balance or tokens")
+     ("handoff" . "have the agent write where its work stands, for another session: (handoff \"topic\")")
+     ("pickup"  . "take over a handoff note: (pickup \"topic\"), or list the notes: (pickup)"))
     ("Timing"
      ("timings"        . "shortcut for report-timings")
      ("report-timings" . "how long each agent type's last run took: wall and cpu")
@@ -227,6 +230,8 @@ interface, not an agent's own, and so is left out of its extras.")
     ("SET-TIMEZONE"  . "zone prompt headers and usage reset times show in: (set-timezone \"Asia/Tokyo\")")
     ("VERBOSE"       . "toggle the live tool trace")
     ("SET-VERBOSE"   . "turn the live tool trace on or off")
+    ("FORK"          . "next run continues a copy of another session's conversation: (fork \"b\")")
+    ("SESSIONS"      . "list the conversation each session resumes, to FORK one")
     ("USAGE"       . "report this account's usage: cost, balance or tokens"))
   "One line about an agent's own command, keyed by exported symbol name.")
 
@@ -416,16 +421,22 @@ or NIL for an agent without an effort setting."
          (effort (and package (find-symbol "*EFFORT*" package))))
     (and effort (boundp effort) (or (symbol-value effort) "default"))))
 
+(defun instance-name ()
+  "The session name given to run.sh -i, or NIL for the default session."
+  (let ((name (uiop:getenv "AGENT_INSTANCE")))
+    (and name (plusp (length name)) name)))
+
 (defun prompt-header ()
-  "The line written above a marker: when the slot was opened, and the agent,
-model and effort the prompt will run with."
-  (format nil "~a~a ~a:~a~@[ ~a~]"
+  "The line written above a marker: when the slot was opened, the session
+when it is not the default one, and the agent, model and effort the prompt
+will run with."
+  (format nil "~a~a ~@[[~a] ~]~a:~a~@[ ~a~]"
           *prompt-header-prefix*
           (local-time:format-timestring nil (local-time:now)
                                         :format '((:year 4) #\- (:month 2) #\- (:day 2) #\Space
                                                   (:hour 2) #\: (:min 2))
                                         :timezone (display-timezone))
-          (recorded-agent-name) *current-model* (recorded-agent-effort)))
+          (instance-name) (recorded-agent-name) *current-model* (recorded-agent-effort)))
 
 (defun prompt-header-p (line)
   "True when LINE starts the way PROMPT-HEADER does: the header prefix, then
@@ -645,6 +656,52 @@ right under the notes."
 
 (defalias np edit-run-new-prompt)
 (defalias r edit-run-new-prompt)
+
+;;; --- handing work to another session ---------------------------------------
+;;; Sessions started with run.sh -i share the home but not /agent/data, so
+;;; what one hands the other goes through a note in the shared home: HANDOFF
+;;; has the current agent write it, PICKUP has the other session's read it.
+
+(defparameter *handoff-dir*
+  (merge-pathnames "src/claude-files/handoffs/" (user-homedir-pathname))
+  "Where handoff notes are written, one TOPIC.md per piece of work.")
+
+(defun handoff-file (topic)
+  "The note of TOPIC, a name kept to [a-z0-9_-] so it is a plain file name."
+  (unless (and (stringp topic) (plusp (length topic))
+               (every (lambda (c) (or (digit-char-p c) (char<= #\a c #\z) (find c "_-"))) topic))
+    (error "A handoff topic is made of a-z, 0-9, _ and -: ~s" topic))
+  (merge-pathnames (format nil "~a.md" topic) *handoff-dir*))
+
+(defun handoff (topic)
+  "Have the current agent write where its work stands to TOPIC's note, for
+another session, which knows nothing of this conversation, to PICKUP."
+  (run (format nil "Write a handoff note to ~a, so that another session, which knows nothing of this conversation, can take this work over. If the file exists, read it first, then rewrite it whole with the current state. Cover: the goal; where things stand (done, in progress, not started); the decisions made and why; what was tried and ruled out; the open questions; the exact next steps; and every repo, branch, worktree, file, command and id involved, ids in full. Keep what you checked apart from what you assume. Then reply with the path and a one-line summary only."
+               (namestring (handoff-file topic)))))
+
+(defun handoff-notes ()
+  "The handoff notes, newest first."
+  (sort (directory (merge-pathnames "*.md" *handoff-dir*)) #'> :key #'file-write-date))
+
+(defun print-handoff-notes ()
+  (let ((notes (handoff-notes)))
+    (if notes
+        (dolist (note notes)
+          (format t "~&~a  ~a~%"
+                  (local-time:format-timestring nil (local-time:universal-to-timestamp (file-write-date note))
+                                                :format '((:year 4) #\- (:month 2) #\- (:day 2) #\Space (:hour 2) #\: (:min 2))
+                                                :timezone (display-timezone))
+                  (pathname-name note)))
+        (format t "~&No handoff note in ~a~%" (namestring *handoff-dir*)))
+    (values)))
+
+(defun pickup (&optional topic)
+  "Have the current agent take over TOPIC's handoff note, checking that what
+it says still holds before acting. Without TOPIC, list the notes."
+  (if topic
+      (run (format nil "Another session left a handoff note in ~a. Read it, check against the repos and files it names that its state still holds (git status, branches, worktrees), then summarize what you take over and propose the next step. Don't change anything yet."
+                   (namestring (handoff-file topic))))
+      (print-handoff-notes)))
 
 ;;; --- rvi: the vi loop ----------------------------------------------------------
 

@@ -1,10 +1,51 @@
 #! /bin/bash
 
+# ./run.sh [-i NAME] [ENTRYPOINT]
+#
+# -i NAME starts one more session beside the default one: its own
+# container, keyproxy, network, data-NAME/ and clipboard-NAME/, sharing
+# home/ (so ~/.claude, its memory, ~/src) with every other session. Without
+# -i, the names are the plain ones they always were.
+
+usage() {
+	echo "Usage: $0 [-i NAME] [ENTRYPOINT]" >&2
+	exit 1
+}
+
+INSTANCE=""
+while getopts "i:" opt; do
+	case $opt in
+		i) INSTANCE=$OPTARG ;;
+		*) usage ;;
+	esac
+done
+shift $((OPTIND - 1))
 ENTRYPOINT=$1
 
-mkdir -p data
-DATA_PATH=$(ls -l . | awk '/data( |$)/ {print $9, $10, $11}')
-echo "Running session in: $DATA_PATH"
+# Docker container and network names, and a directory name here.
+if [ -n "$INSTANCE" ] && ! [[ "$INSTANCE" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
+	echo "Instance name must match [a-z0-9][a-z0-9_-]*: $INSTANCE" >&2
+	exit 1
+fi
+
+SUFFIX=${INSTANCE:+-$INSTANCE}
+CONTAINER=lisp-agent$SUFFIX
+KEYPROXY=keyproxy$SUFFIX
+NETWORK=lisp-agent-net$SUFFIX
+DATA_DIR=data$SUFFIX
+CLIPBOARD_DIR=clipboard$SUFFIX
+
+# Checked before anything is removed or moved: going on would tear down the
+# keyproxy and network of the session already running under this name, and
+# move its data/ to data-history/ on exit.
+if docker container inspect "$CONTAINER" > /dev/null 2>&1; then
+	echo "$CONTAINER is already running; pick another name: $0 -i NAME" >&2
+	exit 1
+fi
+
+mkdir -p "$DATA_DIR"
+DATA_PATH=$(ls -ld "$DATA_DIR" | awk '{print $9, $10, $11}')
+echo "Running session $CONTAINER in: $DATA_PATH"
 
 echo "____"
 
@@ -33,9 +74,13 @@ mkdir -p "$(pwd)/home"
 # has) -- eval shelling out to lynx/curl/git is an intended capability, not
 # an accident, and cutting it off would protect nothing here: there is no
 # key in this container to exfiltrate either way.
-NETWORK=lisp-agent-net
+#
+# Each session has its own keyproxy and network ($KEYPROXY, $NETWORK), so
+# starting or leaving one never cuts another off. The keyproxy answers to
+# the alias "keyproxy" on its network, so KEYPROXY_URL is the same in every
+# session.
 
-docker rm -f keyproxy > /dev/null 2>&1
+docker rm -f "$KEYPROXY" > /dev/null 2>&1
 # Recreated every run rather than reused: a network left over from an
 # earlier version of this script (e.g. one made --internal) would otherwise
 # silently keep whatever flags it was created with.
@@ -45,42 +90,44 @@ docker network create "$NETWORK" > /dev/null
 # No --rm here: if keyproxy dies on startup we want `docker logs` to still
 # have something to show below, instead of it vanishing and leaving
 # lisp-agent to fail on an unresolvable hostname with no clue why.
-docker run -d --name keyproxy \
+docker run -d --name "$KEYPROXY" \
 	   --network "$NETWORK" \
+	   --network-alias keyproxy \
 	   -e API_KEY_OPENROUTER=$API_KEY_OPENROUTER \
 	   -e API_KEY_GEMINI=$API_KEY_GEMINI \
 	   -e API_KEY_CLAUDE=$API_KEY_CLAUDE \
 	   -e API_KEY_DEEPSEEK=$API_KEY_DEEPSEEK \
 	   -e API_KEY_MISTRAL=$API_KEY_MISTRAL \
 	   -e API_KEY_OPENAI=$API_KEY_OPENAI \
-	   --name keyproxy \
 	   keyproxy:latest > /dev/null
 
-# The container's wl-copy drops each copied text in clipboard/; this hands
+# The container's wl-copy drops each copied text in $CLIPBOARD_DIR/; this hands
 # it to the host's own clipboard command. Moved aside before copying, so a
 # text written meanwhile waits for the next round instead of being lost.
 CLIPBOARD_COPY=${CLIPBOARD_COPY:-wl-copy}
 relay_clipboard() {
 	while sleep 0.3; do
-		if mv clipboard/clipboard clipboard/.copying 2> /dev/null; then
-			$CLIPBOARD_COPY < clipboard/.copying
-			rm -f clipboard/.copying
+		if mv "$CLIPBOARD_DIR/clipboard" "$CLIPBOARD_DIR/.copying" 2> /dev/null; then
+			$CLIPBOARD_COPY < "$CLIPBOARD_DIR/.copying"
+			rm -f "$CLIPBOARD_DIR/.copying"
 		fi
 	done
 }
-mkdir -p clipboard
-rm -f clipboard/clipboard clipboard/.copying clipboard/.writing.*
+mkdir -p "$CLIPBOARD_DIR"
+rm -f "$CLIPBOARD_DIR/clipboard" "$CLIPBOARD_DIR/.copying" "$CLIPBOARD_DIR"/.writing.*
 relay_clipboard &
 RELAY_PID=$!
 
 cleanup() {
 	kill $RELAY_PID 2> /dev/null
-	rm -f clipboard/clipboard clipboard/.copying clipboard/.writing.*
-	docker rm -f keyproxy > /dev/null 2>&1;
+	rm -f "$CLIPBOARD_DIR/clipboard" "$CLIPBOARD_DIR/.copying" "$CLIPBOARD_DIR"/.writing.*
+	docker rm -f "$KEYPROXY" > /dev/null 2>&1;
+	docker network rm "$NETWORK" > /dev/null 2>&1
 
 	DATE=$(date +%FT%T)
-	echo "Moving data to data-history/data-$DATE"
-	mv data data-history/data-$DATE
+	echo "Moving $DATA_DIR to data-history/$DATA_DIR-$DATE"
+	mkdir -p data-history
+	mv "$DATA_DIR" "data-history/$DATA_DIR-$DATE"
 }
 trap cleanup EXIT
 
@@ -90,12 +137,15 @@ trap cleanup EXIT
 # wget, ...) is assumed to exist inside the image, since nginx:alpine
 # doesn't ship one.
 sleep 1
-if [ "$(docker inspect -f '{{.State.Running}}' keyproxy 2>/dev/null)" != "true" ]; then
-	echo "keyproxy exited on startup:"
-	docker logs keyproxy
+if [ "$(docker inspect -f '{{.State.Running}}' "$KEYPROXY" 2>/dev/null)" != "true" ]; then
+	echo "$KEYPROXY exited on startup:"
+	docker logs "$KEYPROXY"
 	exit 1
 fi
-echo "keyproxy up."
+echo "$KEYPROXY up."
+
+# Tells the terminal windows of two sessions apart.
+printf '\033]0;%s\007' "$CONTAINER"
 
 # mongo-bridge.js and ollama-bridge.js run inside this container and relay
 # a local port to a service on the host (mongod, ollama serve). lisp-agent
@@ -108,9 +158,10 @@ docker run -it --rm \
 	   -e KEYPROXY_URL=http://keyproxy:8080 \
 	   -e CLAUDE_CODE_OAUTH_TOKEN=$CLAUDE_CODE_OAUTH_TOKEN \
 	   -e ENTRYPOINT=$ENTRYPOINT \
+	   -e AGENT_INSTANCE=$INSTANCE \
 	   -v "$(pwd)/home:/home/user" \
-	   -v "$(pwd)/data:/agent/data" \
+	   -v "$(pwd)/$DATA_DIR:/agent/data" \
 	   -v "$(pwd)/skills:/agent/skills" \
-	   -v "$(pwd)/clipboard:/agent/clipboard" \
-	   --name lisp-agent \
+	   -v "$(pwd)/$CLIPBOARD_DIR:/agent/clipboard" \
+	   --name "$CONTAINER" \
 	   lisp-agent

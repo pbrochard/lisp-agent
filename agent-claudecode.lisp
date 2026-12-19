@@ -35,6 +35,7 @@
            #:effort #:usage
            #:set-timezone #:*timezone*
            #:verbose #:set-verbose #:*verbose*
+           #:fork #:sessions
 		   #:xlow #:low #:med #:high)
   (:nicknames :cc :claudecode :ccode))
 
@@ -115,21 +116,111 @@ locally by the CLI and carries no rate-limit payload of its own.")
 (defconstant MEMORY-FILE "/agent/data/memory-claudecode.json")
 (defconstant SESSION-FILE "/agent/data/session-claudecode.txt")
 (defconstant TOOLS-FILE "/agent/data/claudecode-tools.md")
+;; Holds the id FORK copied into SESSION-FILE until the first run made from it
+;; gives the copy an id of its own.
+(defconstant FORK-FILE "/agent/data/session-claudecode.fork")
 
 ;;; --- session id persistence ---------------------------------------------
 ;;; The CLI keeps the transcript itself; all we carry across processes is
 ;;; which session id to --resume.
 
-(defun read-session-id ()
-  (when (probe-file SESSION-FILE)
-    (with-open-file (in SESSION-FILE)
+(defun read-first-line (file)
+  (when (probe-file file)
+    (with-open-file (in file)
       (read-line in nil nil))))
 
+(defun write-line-to (file line)
+  (with-open-file (out file :direction :output
+                            :if-exists :supersede
+                            :if-does-not-exist :create)
+    (write-line line out)))
+
+(defun read-session-id ()
+  (read-first-line SESSION-FILE))
+
+;;; Sessions started with run.sh -i see each other's home but not each
+;;; other's /agent/data: each publishes there the id it resumes, under its
+;;; name, for another session to FORK.
+
+(defparameter *published-sessions-dir*
+  (merge-pathnames ".local/state/lisp-agent/sessions/" (user-homedir-pathname)))
+
+(defun session-name ()
+  "This session's run.sh -i name, \"default\" for the one started without."
+  (or (instance-name) "default"))
+
+(defun published-session-file (name)
+  (merge-pathnames (make-pathname :name name) *published-sessions-dir*))
+
+(defun publish-session-id (id)
+  (let ((file (published-session-file (session-name))))
+    (ensure-directories-exist file)
+    (write-line-to file id)))
+
+(defun unpublish-session-id ()
+  (let ((file (published-session-file (session-name))))
+    (when (probe-file file)
+      (delete-file file))))
+
+(defun fork-pending-p ()
+  (probe-file FORK-FILE))
+
 (defun write-session-id (id)
-  (with-open-file (out SESSION-FILE :direction :output
-                                     :if-exists :supersede
-                                     :if-does-not-exist :create)
-    (write-line id out)))
+  "Make ID the conversation the next run resumes, and publish it. ID comes
+from a run, so a fork waiting for one is done."
+  (write-line-to SESSION-FILE id)
+  (publish-session-id id)
+  (when (fork-pending-p)
+    (delete-file FORK-FILE)))
+
+(defun session-id-p (string)
+  (and (= (length string) 36)
+       (every (lambda (c) (or (digit-char-p c 16) (char= c #\-))) string)))
+
+(defun session-name-p (string)
+  (and (plusp (length string))
+       (every (lambda (c) (or (digit-char-p c) (char<= #\a c #\z) (find c "_-"))) string)))
+
+(defun source-session-id (source)
+  "The conversation id SOURCE names: SOURCE itself when it is an id, the one
+published under it when it is a session name."
+  (cond ((session-id-p source) source)
+        ((session-name-p source)
+         (or (read-first-line (published-session-file source))
+             (error "Session ~s has published no conversation, see (sessions)." source)))
+        (t (error "Neither a session name nor a session id: ~s" source))))
+
+(defun fork (source)
+  "Make the next run continue a copy of SOURCE's conversation, which this
+session then takes its own way while SOURCE's stays untouched. SOURCE is a
+session name -- run.sh -i NAME, \"default\" for the one started without,
+see SESSIONS -- or a session id. The conversation this session had is
+printed, not deleted."
+  (let ((id (source-session-id source))
+        (previous (read-session-id)))
+    (write-line-to SESSION-FILE id)
+    (write-line-to FORK-FILE id)
+    (format t "~&Next run forks ~a~%" id)
+    (when (and previous (string/= previous id))
+      (format t "~&Conversation left: ~a~%" previous))
+    id))
+
+(defun format-file-date (file)
+  (local-time:format-timestring nil (local-time:universal-to-timestamp (file-write-date file))
+                                :format '((:year 4) #\- (:month 2) #\- (:day 2) #\Space (:hour 2) #\: (:min 2))
+                                :timezone (display-timezone)))
+
+(defun sessions ()
+  "List the conversation each session published, newest first: its name,
+id and last run, this session's marked."
+  (let ((files (sort (directory (merge-pathnames "*" *published-sessions-dir*)) #'> :key #'file-write-date)))
+    (if files
+        (dolist (file files)
+          (format t "~&~a~12t~a  ~a~:[~;  <-- this session~]~%"
+                  (pathname-name file) (read-first-line file) (format-file-date file)
+                  (string= (pathname-name file) (session-name))))
+        (format t "~&No session has published a conversation yet.~%"))
+    (values)))
 
 ;;; --- talking to the model -------------------------------------------------
 ;;; The "call" is a subprocess in print mode, JSON in, JSON out.
@@ -859,7 +950,8 @@ the exchange is left out of the session's saved history."
                 "--forward-subagent-text")
           (when *effort* (list "--effort" *effort*))
           (unless persist (list "--no-session-persistence"))
-          (when session-id (list "--resume" session-id))))
+          (when session-id (list "--resume" session-id))
+          (when (and session-id (fork-pending-p)) (list "--fork-session"))))
 
 (defun answer-texts (event)
   "The non-empty text blocks of a top-level assistant EVENT, NIL for any other
@@ -1122,8 +1214,10 @@ rate-limit payload of its own, hence *LAST-RATE-LIMIT*."
 (defun forget ()
   (forget-mem MEMORY-FILE)
   (reset-tool-history)
-  (when (probe-file SESSION-FILE)
-	(delete-file SESSION-FILE)))
+  (unpublish-session-id)
+  (dolist (file (list SESSION-FILE FORK-FILE))
+    (when (probe-file file)
+      (delete-file file))))
 
 (defun list-models ()
   (loop for name across *models*
