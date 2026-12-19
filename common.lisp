@@ -2,7 +2,7 @@
   (:use :cl :utils :cl-ansi-text :uiop)
   (:export #:SYSTEM-PROMPT #:*CURRENT-RUN-FN* #:*current-model* #:*MEMORY-FILE* #:*SYSTEM-MESSAGE* #:SEP #:PRINT-SEP #:RECALL
 		   #:REMEMBER #:FORGET-MEM #:FORGET-ALL #:BASH #:CD #:LS #:SET-STATUS #:STATUS-THINKING #:STATUS-OK #:print-model-ids #:model-id
-		   #:RVI #:*SESSION-LOG* #:GET-PROMPT #:EP #:RP #:P #:ENP #:NP #:R #:HELP #:REMEMBER-AGENT #:RECALL-AGENT #:USE-RECORDED-AGENT #:RECORDED-AGENT-NAME #:TIMINGS #:PRINT-RUN-FOOTER #:*SECTION-SEP* #:SESSION-NAME
+		   #:RVI #:*SESSION-LOG* #:GET-PROMPT #:EP #:RP #:P #:ENP #:NP #:R #:HELP #:REMEMBER-AGENT #:RECALL-AGENT #:USE-RECORDED-AGENT #:RECORDED-AGENT-NAME #:TIMINGS #:PRINT-RUN-FOOTER #:PRINT-ANSWER #:*SECTION-SEP* #:SESSION-NAME
 		   #:HANDOFF #:PICKUP)
   (:nicknames :c :co))
 
@@ -18,9 +18,9 @@
 
 (defconstant SEP (green  "___________________________________________________________________________"))
 ;; Opens a section inside a run -- the reply, then the usage report -- so the
-;; reply stands out from the thinking streamed before it, in the session log
-;; too, where the thinking loses its grey. Written with PRINT-RULE, which puts
-;; the log's own rule in its place.
+;; reply stands out from the thinking or tool calls before it, in the session
+;; log too, where the thinking loses its grey. Written with PRINT-RULE, which
+;; puts the log's own rule in its place.
 (defparameter *section-sep* (green (make-string 75 :initial-element #\-)))
 (defconstant STATUS-THINKING " thinking...")
 (defconstant STATUS-OK "")
@@ -596,7 +596,13 @@ in that prompt's entry of the log."
 	  (learn-from-knowledge)
 	  (learn-from-skill skill)))
 
-;;; Run footer
+;;; Run answer and footer
+(defun print-answer (answer)
+  "Open a RUN's reply with the section separator, one blank line on either
+side on the terminal, then print ANSWER."
+  (print-rule (format nil "~%~a~%~%" *section-sep*))
+  (format t "~a~%" answer))
+
 (defun print-run-footer (model &rest usage-lines)
   "Close a RUN: the section separator, USAGE-LINES and its timing as
 secondary notes, then the separator naming the agent and MODEL. In the
