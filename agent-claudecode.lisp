@@ -298,7 +298,8 @@ hot path."
 ;;; --- the verbose tool trace ----------------------------------------------
 ;;; Each tool the CLI runs arrives as a tool_use content block and what it
 ;;; answered as a tool_result block in the message after; with *VERBOSE* on
-;;; each becomes one grey line between the model's own paragraphs.
+;;; each becomes a grey line between the model's own paragraphs, a call that
+;;; gives a description two: its name and description, then its arguments.
 
 (defparameter *verbose-value-width* 160
   "How much of a single tool argument the trace shows.")
@@ -364,21 +365,30 @@ alphabetically."
                   (rank-b nil)
                   (t (string< a b)))))))
 
+(defparameter *trace-args-indent* "    "
+  "What a call's arguments are indented by on the line below its description.")
+
 (defun tool-arg-strings (input width)
-  "A tool_use's arguments as a list of key=\"value\" strings for the terminal
-trace, each flattened onto one line and cut off at WIDTH. The history file
-keeps the lines a value really has instead, see TOOL-VALUE-LINES."
-  (when (hash-table-p input)
-    (loop for key in (tool-input-keys input)
-          collect (format nil "~a=\"~a\"" key
-                          (one-line (render-value (gethash key input)) width)))))
+  "A tool_use's arguments but its description, as a list of key=\"value\"
+strings for the terminal trace, each flattened onto one line and cut off at
+WIDTH. The history file keeps the lines a value really has instead, see
+TOOL-VALUE-LINES."
+  (loop for key in (keys-shown-in-body input)
+        collect (format nil "~a=\"~a\"" key
+                        (one-line (render-value (gethash key input)) width))))
 
 (defun format-tool-use (block)
-  "One line describing a tool_use BLOCK: the tool's name, then its arguments
-as key=\"value\" pairs."
-  (format nil "~a~{  ~a~}"
-          (gethash "name" block)
-          (tool-arg-strings (gethash "input" block) *verbose-value-width*)))
+  "The trace lines of a tool_use BLOCK: the tool's name and its arguments as
+key=\"value\" pairs on one line, or, when the call says what it is for, the
+name with that description in brackets, and the arguments on a line of their
+own below, where a long command can't push the description out of sight."
+  (let ((name (gethash "name" block))
+        (description (tool-description block))
+        (args (tool-arg-strings (gethash "input" block) *verbose-value-width*)))
+    (if description
+        (cons (format nil "~a [~a]" name description)
+              (and args (list (format nil "~a~{~a~^  ~}" *trace-args-indent* args))))
+        (list (format nil "~a~{  ~a~}" name args)))))
 
 (defun tool-result-text (block)
   "The text a tool_result BLOCK carries: its \"content\" is a plain string for
@@ -899,9 +909,9 @@ ended in the middle of."
                (sp-remember-call state block)
                (record-tool-use name block)
                (when *verbose*
-                 (trace-line
-                  (format nil "⚒ ~@[[~a] ~]~a" name
-                          (format-tool-use block)))))
+                 (destructuring-bind (headline &rest arg-lines) (format-tool-use block)
+                   (trace-line (format nil "⚒ ~@[[~a] ~]~a" name headline))
+                   (mapc #'trace-line arg-lines))))
              (tool-result (name block)
                (let ((tool-name
                       (or
