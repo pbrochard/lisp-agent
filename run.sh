@@ -1,10 +1,12 @@
 #! /bin/bash
 
-# ./run.sh [-e ENTRYPOINT] [NAME]
+# ./run.sh [-r|--resume] [-e ENTRYPOINT] [NAME]
 #
 #   ./run.sh                 the main session
 #   ./run.sh second          the session named second, beside the main one
 #   ./run.sh -e /bin/bash    the main session, with /bin/bash as entry point
+#   ./run.sh -r second       the session named second, on the data it left
+#                            on its last exit (see last-data-NAME below)
 #
 # Each session has its own container, keyproxy, network, data and
 # clipboard, and shares home/ (so ~/.claude, its memory, ~/src) with every
@@ -13,16 +15,18 @@
 # data-second/...).
 
 usage() {
-	echo "Usage: $0 [-e ENTRYPOINT] [NAME]" >&2
+	echo "Usage: $0 [-r|--resume] [-e ENTRYPOINT] [NAME]" >&2
 	exit 1
 }
 
 MAIN_SESSION=main
 SESSION=""
 ENTRYPOINT=""
+RESUME=""
 while [ $# -gt 0 ]; do
 	case $1 in
 		-e) [ $# -ge 2 ] || usage; ENTRYPOINT=$2; shift 2 ;;
+		-r|--resume) RESUME=1; shift ;;
 		-*) usage ;;
 		*) [ -z "$SESSION" ] || usage; SESSION=$1; shift ;;
 	esac
@@ -50,6 +54,8 @@ KEYPROXY=keyproxy$SUFFIX
 NETWORK=lisp-agent-net$SUFFIX
 DATA_DIR=data$SUFFIX
 CLIPBOARD_DIR=clipboard$SUFFIX
+# Points to the session's data last moved to data-history/ on exit.
+LAST_DATA=last-data$SUFFIX
 
 # Checked before anything is removed or moved: going on would tear down the
 # keyproxy and network of the session already running under this name, and
@@ -84,7 +90,28 @@ confirm_new_session_name() {
 	[[ "$ANSWER" =~ ^[yY] ]] || exit 1
 }
 
-[ "$SESSION" = "$MAIN_SESSION" ] || confirm_new_session_name
+# Moved back rather than linked: on exit, $DATA_DIR is moved to data-history/
+# again, under the new date, and $LAST_DATA pointed to it.
+resume_last_data() {
+	local LAST
+	if ! [ -L "$LAST_DATA" ] || ! LAST=$(readlink "$LAST_DATA") || ! [ -d "$LAST" ]; then
+		echo "Nothing to resume: $LAST_DATA is not a link to a data directory" >&2
+		exit 1
+	fi
+	rmdir "$DATA_DIR" 2> /dev/null
+	if [ -e "$DATA_DIR" ]; then
+		echo "Not resuming $LAST over $DATA_DIR, which is not empty: move it aside first" >&2
+		exit 1
+	fi
+	echo "Resuming $LAST"
+	mv "$LAST" "$DATA_DIR" && rm "$LAST_DATA" || exit 1
+}
+
+if [ -n "$RESUME" ]; then
+	resume_last_data
+else
+	[ "$SESSION" = "$MAIN_SESSION" ] || confirm_new_session_name
+fi
 
 mkdir -p "$DATA_DIR"
 DATA_PATH=$(ls -ld "$DATA_DIR" | awk '{print $9, $10, $11}')
@@ -208,7 +235,8 @@ cleanup() {
 	DATE=$(date +%FT%T)
 	echo "Moving $DATA_DIR to data-history/$DATA_DIR-$DATE"
 	mkdir -p data-history
-	mv "$DATA_DIR" "data-history/$DATA_DIR-$DATE"
+	mv "$DATA_DIR" "data-history/$DATA_DIR-$DATE" \
+		&& ln -sfn "data-history/$DATA_DIR-$DATE" "$LAST_DATA"
 }
 trap cleanup EXIT
 
