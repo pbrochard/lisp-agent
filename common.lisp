@@ -3,7 +3,7 @@
   (:export #:SYSTEM-PROMPT #:*CURRENT-RUN-FN* #:*current-model* #:*MEMORY-FILE* #:*SYSTEM-MESSAGE* #:SEP #:PRINT-SEP #:RECALL
 		   #:REMEMBER #:FORGET-MEM #:FORGET-ALL #:BASH #:CD #:LS #:SET-STATUS #:STATUS-THINKING #:STATUS-OK #:print-model-ids #:model-id
 		   #:RVI #:*SESSION-LOG* #:GET-PROMPT #:EP #:RP #:P #:ENP #:NP #:R #:HELP #:REMEMBER-AGENT #:RECALL-AGENT #:USE-RECORDED-AGENT #:RECORDED-AGENT-NAME #:TIMINGS #:PRINT-RUN-FOOTER #:PRINT-ANSWER #:*SECTION-SEP* #:SESSION-NAME
-		   #:HANDOFF #:PICKUP)
+		   #:HANDOFF #:PICKUP #:PURPOSE #:PU)
   (:nicknames :c :co))
 
 (in-package :common)
@@ -163,7 +163,8 @@ says which agent it came up on. Returns the package now current."
      ("forget" . "wipe this agent's conversation memory")
      ("usage"   . "report this account's usage: cost, balance or tokens")
      ("handoff" . "have the agent write where its work stands, for another session: (handoff \"topic\")")
-     ("pickup"  . "take over a handoff note: (pickup \"topic\"), or list the notes: (pickup)"))
+     ("pickup"  . "take over a handoff note: (pickup \"topic\"), or list the notes: (pickup)")
+     ("purpose" . "show what this session works on in its status: (purpose \"Work on KPI\"), (pu \"KPI\") for short, (purpose \"\") to clear"))
     ("Timing"
      ("timings"        . "shortcut for report-timings")
      ("report-timings" . "how long each agent type's last run took: wall and cpu")
@@ -612,9 +613,50 @@ right under the notes."
   (print-secondary (append usage-lines (list (format-timing (recorded-agent-name)))))
   (print-terminal-and-log (format nil "~a ~a:~a~%" SEP (grey (recorded-agent-name)) (grey model)) ""))
 
+;;; --- status and purpose ------------------------------------------------------
+;;; The status file is what agent-status.sh shows in a status bar. PURPOSE
+;;; adds what the session works on to it, and is kept in a file of the data
+;;; directory, so a reload or run.sh -r comes back with it.
+
+(defparameter *purpose-file*
+  (pathname (or (uiop:getenv "AGENT_PURPOSE") "/agent/data/purpose"))
+  "Where the purpose set with PURPOSE is kept.")
+
+(defparameter *last-status* STATUS-OK
+  "The status SET-STATUS wrote last, so PURPOSE can rewrite it with the new purpose.")
+
+(defun recall-purpose ()
+  "The purpose set with PURPOSE, or \"\" when none is."
+  (if (probe-file *purpose-file*)
+      (string-trim '(#\Space #\Tab #\Newline)
+                   (with-open-file (in *purpose-file*) (or (read-line in nil) "")))
+      ""))
+
+(defun single-line (text)
+  "TEXT trimmed, with its line breaks and tabs turned into spaces."
+  (string-trim " " (substitute-if #\Space (lambda (c) (member c '(#\Newline #\Return #\Tab))) text)))
+
 (defun set-status (status)
+  (setf *last-status* status)
   (with-open-file (out "/agent/data/status" :direction :output :if-exists :supersede)
-	(format out "[AI:~a:~a~a]" (recorded-agent-name) *current-model* status)))
+	(format out "[AI:~a:~a~@[:~a~]~a]" (recorded-agent-name) *current-model*
+	        (let ((purpose (recall-purpose))) (and (plusp (length purpose)) purpose))
+	        status)))
+
+(defun purpose (&optional text)
+  "Show what this session works on in its status, [AI:agent:model:TEXT]:
+(purpose \"Work on KPI\"). (purpose \"\") clears it, (purpose) prints it."
+  (when text
+    (let ((purpose (single-line text)))
+      (if (plusp (length purpose))
+          (with-open-file (out *purpose-file* :direction :output :if-exists :supersede
+                                              :if-does-not-exist :create)
+            (format out "~a~%" purpose))
+          (when (probe-file *purpose-file*) (delete-file *purpose-file*))))
+    (set-status *last-status*))
+  (recall-purpose))
+
+(defalias pu purpose)
 
 ;; Prompt helpers
 (defun get-prompt ()
