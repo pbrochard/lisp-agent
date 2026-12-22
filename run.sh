@@ -1,12 +1,15 @@
 #! /bin/bash
 
-# ./run.sh [-r|--resume] [-e ENTRYPOINT] [NAME]
+# ./run.sh [-r|--resume [--as NEW]] [-e ENTRYPOINT] [NAME]
 #
 #   ./run.sh                 the main session
 #   ./run.sh second          the session named second, beside the main one
 #   ./run.sh -e /bin/bash    the main session, with /bin/bash as entry point
 #   ./run.sh -r second       the session named second, on the data it left
 #                            on its last exit (see last-data-NAME below)
+#   ./run.sh -r second --as kpi
+#                            the same, renamed kpi: second's last data and
+#                            published conversation id go to kpi
 #
 # Each session has its own container, keyproxy, network, data and
 # clipboard, and shares home/ (so ~/.claude, its memory, ~/src) with every
@@ -15,7 +18,7 @@
 # data-second/...).
 
 usage() {
-	echo "Usage: $0 [-r|--resume] [-e ENTRYPOINT] [NAME]" >&2
+	echo "Usage: $0 [-r|--resume [--as NEW]] [-e ENTRYPOINT] [NAME]" >&2
 	exit 1
 }
 
@@ -23,47 +26,102 @@ MAIN_SESSION=main
 SESSION=""
 ENTRYPOINT=""
 RESUME=""
+NEW_SESSION=""
 while [ $# -gt 0 ]; do
 	case $1 in
 		-e) [ $# -ge 2 ] || usage; ENTRYPOINT=$2; shift 2 ;;
 		-r|--resume) RESUME=1; shift ;;
+		--as) [ $# -ge 2 ] || usage; NEW_SESSION=$2; shift 2 ;;
 		-*) usage ;;
 		*) [ -z "$SESSION" ] || usage; SESSION=$1; shift ;;
 	esac
 done
 SESSION=${SESSION:-$MAIN_SESSION}
+[ -z "$NEW_SESSION" ] || [ -n "$RESUME" ] || usage
 
 # Docker container and network names, and a directory name here.
-if ! [[ "$SESSION" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
-	echo "Session name must match [a-z0-9][a-z0-9_-]*: $SESSION" >&2
-	exit 1
-fi
-# Its data-history would be the directory every session's data is moved to.
-if [ "$SESSION" = history ]; then
-	echo "Session name history is reserved: data-history holds the past sessions' data" >&2
-	exit 1
-fi
+check_session_name() {
+	if ! [[ "$1" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
+		echo "Session name must match [a-z0-9][a-z0-9_-]*: $1" >&2
+		exit 1
+	fi
+	# Its data-history would be the directory every session's data is moved to.
+	if [ "$1" = history ]; then
+		echo "Session name history is reserved: data-history holds the past sessions' data" >&2
+		exit 1
+	fi
+}
 
-if [ "$SESSION" = "$MAIN_SESSION" ]; then
-	SUFFIX=""
-else
-	SUFFIX=-$SESSION
-fi
-CONTAINER=lisp-agent$SUFFIX
-KEYPROXY=keyproxy$SUFFIX
-NETWORK=lisp-agent-net$SUFFIX
-DATA_DIR=data$SUFFIX
-CLIPBOARD_DIR=clipboard$SUFFIX
-# Points to the session's data last moved to data-history/ on exit.
-LAST_DATA=last-data$SUFFIX
+set_session_names() {
+	if [ "$1" = "$MAIN_SESSION" ]; then
+		SUFFIX=""
+	else
+		SUFFIX=-$1
+	fi
+	CONTAINER=lisp-agent$SUFFIX
+	KEYPROXY=keyproxy$SUFFIX
+	NETWORK=lisp-agent-net$SUFFIX
+	DATA_DIR=data$SUFFIX
+	CLIPBOARD_DIR=clipboard$SUFFIX
+	# Points to the session's data last moved to data-history/ on exit.
+	LAST_DATA=last-data$SUFFIX
+}
 
 # Checked before anything is removed or moved: going on would tear down the
 # keyproxy and network of the session already running under this name, and
 # move its data/ to data-history/ on exit.
-if docker container inspect "$CONTAINER" > /dev/null 2>&1; then
-	echo "Session $SESSION is already running ($CONTAINER); pick another name: $0 NAME" >&2
-	exit 1
+refuse_running_session() {
+	if docker container inspect "$CONTAINER" > /dev/null 2>&1; then
+		echo "Session $1 is already running ($CONTAINER)${2:+; $2}" >&2
+		exit 1
+	fi
+}
+
+# What agent-claudecode.lisp publishes in the shared home, for (cc:fork "NAME").
+published_session_file() {
+	echo "home/.local/state/lisp-agent/sessions/$1"
+}
+
+check_session_name "$SESSION"
+# Resuming OLD as NEW: OLD's names are only needed to find its last data, and
+# it must not be running, since it would move a data-OLD/ away on exit and
+# publish its conversation id under OLD again.
+if [ -n "$NEW_SESSION" ]; then
+	check_session_name "$NEW_SESSION"
+	if [ "$NEW_SESSION" = "$SESSION" ]; then
+		echo "Session $SESSION is already named $NEW_SESSION: drop --as" >&2
+		exit 1
+	fi
+	set_session_names "$SESSION"
+	refuse_running_session "$SESSION" "stop it before renaming it"
+	RESUME_FROM=$LAST_DATA
+	OLD_SESSION=$SESSION
+	SESSION=$NEW_SESSION
 fi
+set_session_names "$SESSION"
+RESUME_FROM=${RESUME_FROM:-$LAST_DATA}
+refuse_running_session "$SESSION" "pick another name: $0 NAME"
+
+# NEW's own last data or published conversation id would be lost under OLD's.
+refuse_existing_new_session() {
+	local PUBLISHED FOUND
+	PUBLISHED=$(published_session_file "$SESSION")
+	if [ -L "$LAST_DATA" ] || [ -e "$LAST_DATA" ]; then FOUND=$LAST_DATA; fi
+	if [ -e "$PUBLISHED" ]; then FOUND="${FOUND:+$FOUND, }$PUBLISHED"; fi
+	if [ -n "$FOUND" ]; then
+		echo "Session $SESSION already exists ($FOUND): not renaming $OLD_SESSION to it" >&2
+		exit 1
+	fi
+}
+
+move_published_session() {
+	local FROM TO
+	FROM=$(published_session_file "$OLD_SESSION")
+	TO=$(published_session_file "$SESSION")
+	[ -e "$FROM" ] || return 0
+	echo "Moving $FROM to $TO"
+	mv "$FROM" "$TO"
+}
 
 # Named sessions that have run here: a running or left-over data-NAME/, or a
 # data-history/data-NAME-DATE/ (the main session's is data-history/data-DATE/).
@@ -94,8 +152,8 @@ confirm_new_session_name() {
 # again, under the new date, and $LAST_DATA pointed to it.
 resume_last_data() {
 	local LAST
-	if ! [ -L "$LAST_DATA" ] || ! LAST=$(readlink "$LAST_DATA") || ! [ -d "$LAST" ]; then
-		echo "Nothing to resume: $LAST_DATA is not a link to a data directory" >&2
+	if ! [ -L "$RESUME_FROM" ] || ! LAST=$(readlink "$RESUME_FROM") || ! [ -d "$LAST" ]; then
+		echo "Nothing to resume: $RESUME_FROM is not a link to a data directory" >&2
 		exit 1
 	fi
 	rmdir "$DATA_DIR" 2> /dev/null
@@ -104,11 +162,13 @@ resume_last_data() {
 		exit 1
 	fi
 	echo "Resuming $LAST"
-	mv "$LAST" "$DATA_DIR" && rm "$LAST_DATA" || exit 1
+	mv "$LAST" "$DATA_DIR" && rm "$RESUME_FROM" || exit 1
 }
 
 if [ -n "$RESUME" ]; then
+	[ -z "$NEW_SESSION" ] || refuse_existing_new_session
 	resume_last_data
+	[ -z "$NEW_SESSION" ] || move_published_session
 else
 	[ "$SESSION" = "$MAIN_SESSION" ] || confirm_new_session_name
 fi
