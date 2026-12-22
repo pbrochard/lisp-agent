@@ -37,6 +37,9 @@
   (format t "~&~a~%" SEP))
 
 (defun print-prompt (prompt)
+  "PROMPT in yellow, a blank line away from the separator naming the agent
+and model that ends the run before."
+  (print-terminal-and-log (string #\Newline) "")
   (format t "~a~%" (yellow prompt)))
 
 ;;; --- memory ---------------------------------------------------------------
