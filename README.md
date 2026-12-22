@@ -30,11 +30,18 @@ To share work between sessions:
 - `(handoff "topic")` has the current agent write where its work stands to `~/src/claude-files/handoffs/topic.md`; in the other session, `(pickup "topic")` takes it over, and `(pickup)` lists the notes.
 - `(cc:fork "NAME")` makes the next run of this session continue a copy of session NAME's conversation (`"main"` for the main session, or a session id), through the CLI's `--fork-session`, without touching NAME's conversation. `(cc:sessions)` lists the conversation each session resumes.
 
-Each session writes what its agent is doing to its `data*/status`. `./agent-status.sh` prints the status of every running session on one line, the main session's as is and a named one's with its name inside the brackets, e.g. `[AI:claudecode:opus OK] [second:AI:mistral:large ...]`; a session that has exited no longer shows, since `run.sh` moves its data directory to `data-history/`. To show it in a dwm or sway status bar, call it from the bar's script (adapt the path to your checkout):
+Each session writes what its agent is doing to its `data*/status`. `./agent-status.sh` prints the status of every running session on one line, the main session's as is and a named one's with its name inside the brackets, e.g. `[AI:claudecode:opus] [second:AI:mistral:large thinking...]`; a session that has exited no longer shows, since `run.sh` moves its data directory to `data-history/`. To show it in a dwm or sway status bar, call it from the bar's script (adapt the path to your checkout):
 
 ```sh
 LISP_AGENT_STATUS=$(~/src/lisp-agent/agent-status.sh)
 ```
+
+An option colors each session's status, green when idle and orange while it is thinking:
+
+- `--pango` wraps it in `<span foreground='#...'>`, for swaybar with `pango_markup enabled` in its `bar` block (or an i3bar JSON block with `"markup": "pango"`);
+- `--status2d` wraps it in `^c#...^` and `^d^`, for dwm with the status2d patch.
+
+`AGENT_STATUS_IDLE_COLOR` and `AGENT_STATUS_THINKING_COLOR` override the colors, e.g. `AGENT_STATUS_THINKING_COLOR='#ff5555' agent-status.sh --pango`.
 
 Two sessions must not work in the same git checkout: give the second one a `git worktree`. The agent only follows that if it is told, so add this to your `~/.claude/CLAUDE.md`, inside the shared `home/` (adapt `~/src` to where your repos live):
 
