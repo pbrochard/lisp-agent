@@ -694,25 +694,35 @@ circle of the same colour instead. Each component is a multiple of #33:
 cl-ansi-text maps it to the 256-colour cube linearly, so xterm's own values
 (#5f, #87...) would each land a shade lighter.")
 
+(defparameter *top-level-color* "#33cccc"
+  "The colour of the top-level agent's tool descriptions, apart from every
+subagent's in *SUBAGENT-COLORS*.")
+
 (defun color-of-nth-subagent (n)
   (nth (mod n (length *subagent-colors*)) *subagent-colors*))
 
-(defun bracketed-name-bounds (line name)
-  "Where NAME starts and ends in LINE, in the first [NAME] of it, or NIL when
-there is none, NAME being cut off by the end of the line."
+(defun bracketed-name-bounds (line name &optional (from 0))
+  "Where NAME starts and ends in LINE, in the first [NAME] of it at or after
+FROM, or NIL when there is none, NAME being cut off by the end of the line."
   (let* ((name (without-backquotes name))
-         (start (search (format nil "[~a]" name) line)))
+         (start (search (format nil "[~a]" name) line :start2 from)))
     (and start (values (1+ start) (+ 1 start (length name))))))
 
-(defun grey-but-name (line name color)
-  "LINE in grey, but for the first [NAME] in it, whose NAME is in COLOR."
-  (multiple-value-bind (start end) (bracketed-name-bounds line name)
-    (if start
-        (concatenate 'string
-                     (grey (subseq line 0 start))
-                     (colored (subseq line start end) color)
-                     (grey (subseq line end)))
-        (grey line))))
+(defun grey-but-spans (line spans)
+  "LINE in grey, but for each (TEXT . COLOR) of SPANS, in order, the TEXT of
+the first [TEXT] after the one before, which is in COLOR."
+  (with-output-to-string (out)
+    (let ((from 0))
+      (flet ((grey-up-to (end)
+               (when (< from end)
+                 (write-string (grey (subseq line from end)) out))))
+        (loop for (text . color) in spans
+              do (multiple-value-bind (start end) (bracketed-name-bounds line text from)
+                   (when start
+                     (grey-up-to start)
+                     (write-string (colored (subseq line start end) color) out)
+                     (setf from end))))
+        (grey-up-to (length line))))))
 
 (defun name-marked (line name marker)
   "LINE with MARKER before NAME in the first [NAME] in it."
@@ -901,23 +911,34 @@ for the markdown files; TEXT as it stands when NAME has no colour."
         (format nil "~a ~a" (cdr color) text)
         text)))
 
-(defun sp-print-grey-line (state line &optional name)
-  "LINE behind *TRACE-GUTTER*, greyed and terminated, without backquotes. The
-subagent NAME, in the first [NAME] of LINE, is in its colour on the terminal
-and behind its circle in the session log."
-  (let ((line (string-right-trim " " (concatenate 'string *trace-gutter* (without-backquotes line))))
-        (color (sp-subagent-color state name)))
-    (if color
-        (progn
-          (print-terminal-and-log (format nil "~a~%" (grey-but-name line name (car color)))
-                                  (format nil "~a~%" (name-marked line name (cdr color))))
-          (sp-track state (format nil "~a~%" line)))
-        (sp-write state (format nil "~a~%" (grey line)) (format nil "~a~%" line)))))
+(defun sp-colored-spans (state name description)
+  "The (TEXT . COLOR) spans of a trace line about subagent NAME, or about the
+top-level agent when NAME is NIL: NAME in its colour, then the DESCRIPTION of
+its tool in the same one."
+  (let ((color (car (sp-subagent-color state name))))
+    (remove-if-not (lambda (span) (and (car span) (cdr span)))
+                   (list (cons name color)
+                         (cons description (if name color *top-level-color*))))))
 
-(defun sp-print-trace-line (state line &optional name)
+(defun sp-print-grey-line (state line &optional name description)
+  "LINE behind *TRACE-GUTTER*, greyed and terminated, without backquotes. The
+subagent NAME, in the first [NAME] of LINE, and the [DESCRIPTION] after it
+are in its colour on the terminal, and NAME is behind its circle in the
+session log."
+  (let* ((line (string-right-trim " " (concatenate 'string *trace-gutter* (without-backquotes line))))
+         (spans (sp-colored-spans state name description))
+         (circle (cdr (sp-subagent-color state name))))
+    (cond
+      (circle
+       (print-terminal-and-log (format nil "~a~%" (grey-but-spans line spans))
+                               (format nil "~a~%" (name-marked line name circle)))
+       (sp-track state (format nil "~a~%" line)))
+      (t (sp-write state (format nil "~a~%" (grey-but-spans line spans)) (format nil "~a~%" line))))))
+
+(defun sp-print-trace-line (state line &optional name description)
   "LINE as a single trace line, cut to *TRACE-WIDTH*: a tool call or result
 is only previewed here, the tool history file has it in full."
-  (sp-print-grey-line state (cut-to-width line (trace-text-width)) name))
+  (sp-print-grey-line state (cut-to-width line (trace-text-width)) name description))
 
 (defun sp-print-trace-text (state text &optional name)
   "TEXT as trace lines wrapped to *TRACE-WIDTH*, each behind the gutter: a
@@ -993,12 +1014,12 @@ ended in the middle of."
                    (sp-end-trace-group state)
                    (sp-write-streamed state clean (thinking-delta-p d))
                    (finish-output))))
-             (trace-line (line &optional subagent-name)
+             (trace-line (line &optional subagent-name description)
                (flush-text!)
                (if (sp-last-trace-p state)
                    (sp-ensure-line-start state)
                    (sp-begin-trace-group state))
-               (sp-print-trace-line state line subagent-name)
+               (sp-print-trace-line state line subagent-name description)
                (finish-output))
              (subagent-block (key name block)
                (let ((clean (strip-terminal-control-chars (gethash key block))))
@@ -1017,7 +1038,8 @@ ended in the middle of."
                                              (tool-description block *tool-history-value-width*)))
                  (when *verbose*
                    (destructuring-bind (headline &rest arg-lines) (format-tool-use block)
-                     (trace-line (format nil "⚒ ~@[[~a] ~]~a" name headline) (or name spawned))
+                     (trace-line (format nil "⚒ ~@[[~a] ~]~a" name headline) (or name spawned)
+                                 (tool-description block *verbose-value-width*))
                      (mapc #'trace-line arg-lines)))))
              (tool-result (name block)
                (let* ((id (gethash "tool_use_id" block))
@@ -1030,7 +1052,8 @@ ended in the middle of."
                             (not (subagent-report-already-shown-p tool-name block)))
                    (destructuring-bind (headline &rest result-lines)
                        (format-tool-result tool-name description block)
-                     (trace-line (format nil "⤶ ~@[[~a] ~]~a" name headline) (or name spawned))
+                     (trace-line (format nil "⤶ ~@[[~a] ~]~a" name headline) (or name spawned)
+                                 description)
                      (mapc #'trace-line result-lines)))))
              (remember-subagent (block)
                (let ((name (spawned-subagent-name block)))
