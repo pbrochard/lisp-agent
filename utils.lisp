@@ -1,6 +1,6 @@
 (defpackage :utils
   (:use :cl :cl-ansi-text :sb-thread)
-  (:export #:grey #:obj #:hash-table-keys #:hash-table-values #:obj-to-string #:lisp-eval #:run-lisp-eval-tool #:lisp-eval-tool-name #:lisp-eval-tool-description #:lisp-eval-tool-parameters #:replace-all #:ref #:remove-prefix #:round-to-1-decimal #:format-count
+  (:export #:grey #:colored #:obj #:hash-table-keys #:hash-table-values #:obj-to-string #:lisp-eval #:run-lisp-eval-tool #:lisp-eval-tool-name #:lisp-eval-tool-description #:lisp-eval-tool-parameters #:replace-all #:ref #:remove-prefix #:round-to-1-decimal #:format-count
            #:with-timing #:format-timing #:reset-timings #:report-timings
            #:plain-text #:make-log-tee-stream #:flush-log-tee-stream #:print-secondary #:print-terminal-and-log
            #:print-rule #:*log-rule* #:begin-log-fence #:end-log-fence #:*log-fence*
@@ -8,19 +8,22 @@
 
 (in-package :utils)
 
-(defun grey (string)
-  "cl-ansi-text only ships the 8 basic ANSI colors, none of them grey, so this
-needs a wider palette. :24bit (truecolor, 38;2;r;g;b) looks right in a
-directly-attached terminal but many terminal emulators/multiplexers -- tmux
-or screen without an explicit Tc/RGB override, older terminal apps, some
-SSH/web terminals -- don't understand it and silently render the default
-foreground color instead of grey. :8bit (the 256-color palette, 38;5;n) has
-been near-universally supported since the late 90s, so it renders as grey
-almost everywhere truecolor might silently fail."
+(defun colored (string color)
+  "STRING in COLOR, a \"#rrggbb\" string. cl-ansi-text only ships the 8 basic
+ANSI colors, so this needs a wider palette. :24bit (truecolor, 38;2;r;g;b)
+looks right in a directly-attached terminal but many terminal
+emulators/multiplexers -- tmux or screen without an explicit Tc/RGB override,
+older terminal apps, some SSH/web terminals -- don't understand it and
+silently render the default foreground color instead. :8bit (the 256-color
+palette, 38;5;n) has been near-universally supported since the late 90s, so
+COLOR is drawn from it, at its nearest."
   (let ((*color-mode* :8bit))
     (with-output-to-string (s)
-      (with-color ("#808080" :stream s)
+      (with-color (color :stream s)
         (write-string string s)))))
+
+(defun grey (string)
+  (colored string "#808080"))
 
 ;;; --- local time -------------------------------------------------------
 ;;; The container runs in UTC; times shown to the user are in *TIMEZONE*.

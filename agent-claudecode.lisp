@@ -650,13 +650,12 @@ replaced like a body's; only the time's are kept."
            (format nil "~@[*~a* ~]**~a**~@[ [~a]~]~@[ ⤶ ~a~]"
                    subagent-name tool-name description outcome))))
 
-(defun record-tool-use (subagent-name block)
-  "Write a tool call down: who called what, with its description in brackets
+(defun record-tool-use (subagent-name block description)
+  "Write a tool call down: who called what, with its DESCRIPTION in brackets
 as on the terminal trace, and what it was handed."
   (append-tool-history
    (tool-history-entry
-    (history-headline subagent-name (gethash "name" block)
-                      (tool-description block *tool-history-value-width*))
+    (history-headline subagent-name (gethash "name" block) description)
     (tool-use-body (gethash "input" block)))))
 
 (defun record-tool-result (subagent-name tool-name description block)
@@ -675,6 +674,52 @@ came back."
   "This CLI build calls it \"Agent\", older and other builds \"Task\"; match
 either so subagents do not silently stop being named if it changes back."
   (member name '("Agent" "Task") :test #'equal))
+
+(defun spawned-subagent-name (block)
+  "The name the subagent a tool_use BLOCK spawns goes by in the trace: its
+task description, else its type. NIL when BLOCK spawns none."
+  (when (subagent-spawning-tool-p (gethash "name" block))
+    (let ((input (gethash "input" block)))
+      (and (hash-table-p input)
+           (or (gethash "description" input)
+               (gethash "subagent_type" input))))))
+
+(defparameter *subagent-colors*
+  '(("#3399ff" . "🔵") ("#9966ff" . "🟣") ("#66cc33" . "🟢")
+    ("#cccc33" . "🟡") ("#ff9933" . "🟠"))
+  "Each subagent's name is shown in the next of these colours, in the order
+they are spawned, so parallel subagents whose lines interleave stay apart.
+The markdown files carry no colour, so there the name is marked with the
+circle of the same colour instead. Each component is a multiple of #33:
+cl-ansi-text maps it to the 256-colour cube linearly, so xterm's own values
+(#5f, #87...) would each land a shade lighter.")
+
+(defun color-of-nth-subagent (n)
+  (nth (mod n (length *subagent-colors*)) *subagent-colors*))
+
+(defun bracketed-name-bounds (line name)
+  "Where NAME starts and ends in LINE, in the first [NAME] of it, or NIL when
+there is none, NAME being cut off by the end of the line."
+  (let* ((name (without-backquotes name))
+         (start (search (format nil "[~a]" name) line)))
+    (and start (values (1+ start) (+ 1 start (length name))))))
+
+(defun grey-but-name (line name color)
+  "LINE in grey, but for the first [NAME] in it, whose NAME is in COLOR."
+  (multiple-value-bind (start end) (bracketed-name-bounds line name)
+    (if start
+        (concatenate 'string
+                     (grey (subseq line 0 start))
+                     (colored (subseq line start end) color)
+                     (grey (subseq line end)))
+        (grey line))))
+
+(defun name-marked (line name marker)
+  "LINE with MARKER before NAME in the first [NAME] in it."
+  (let ((start (bracketed-name-bounds line name)))
+    (if start
+        (concatenate 'string (subseq line 0 start) marker " " (subseq line start))
+        line)))
 
 (defun subagent-report-already-shown-p (tool-name block)
   "A subagent's report is printed in full as its last ⤷ narration, so the
@@ -735,6 +780,7 @@ some other kind. Many thinking deltas arrive genuinely empty."
   (trailing-newlines 2)          ; 0 = mid-line, 1 = one newline, 2 = blank line ready
   (pending-bracket "")            ; an SGR sequence that could still complete
   (subagent-names (make-hash-table :test #'equal))
+  (subagent-colors (make-hash-table :test #'equal)) ; name -> (colour . circle) of *SUBAGENT-COLORS*
   (tool-names (make-hash-table :test #'equal))
   (tool-descriptions (make-hash-table :test #'equal))
   (last-trace-p nil)
@@ -837,21 +883,49 @@ as one."
         append (mapcar (lambda (part) (concatenate 'string margin part))
                        (wrap-words (subseq line (leading-spaces line)) (- width indent)))))
 
-(defun sp-print-grey-line (state line)
-  "LINE behind *TRACE-GUTTER*, greyed and terminated, without backquotes."
-  (let ((line (string-right-trim " " (concatenate 'string *trace-gutter* (without-backquotes line)))))
-    (sp-write state (format nil "~a~%" (grey line)) (format nil "~a~%" line))))
+(defun sp-assign-subagent-color (state name)
+  (let ((colors (sp-subagent-colors state)))
+    (unless (gethash name colors)
+      (setf (gethash name colors) (color-of-nth-subagent (hash-table-count colors))))))
 
-(defun sp-print-trace-line (state line)
+(defun sp-subagent-color (state name)
+  "The (colour . circle) of subagent NAME, NIL for the top-level agent or a
+subagent whose spawn was not seen."
+  (and name (gethash name (sp-subagent-colors state))))
+
+(defun sp-marked (state name &optional (text name))
+  "TEXT, NAME itself by default, behind the circle of subagent NAME's colour,
+for the markdown files; TEXT as it stands when NAME has no colour."
+  (let ((color (sp-subagent-color state name)))
+    (if (and color text)
+        (format nil "~a ~a" (cdr color) text)
+        text)))
+
+(defun sp-print-grey-line (state line &optional name)
+  "LINE behind *TRACE-GUTTER*, greyed and terminated, without backquotes. The
+subagent NAME, in the first [NAME] of LINE, is in its colour on the terminal
+and behind its circle in the session log."
+  (let ((line (string-right-trim " " (concatenate 'string *trace-gutter* (without-backquotes line))))
+        (color (sp-subagent-color state name)))
+    (if color
+        (progn
+          (print-terminal-and-log (format nil "~a~%" (grey-but-name line name (car color)))
+                                  (format nil "~a~%" (name-marked line name (cdr color))))
+          (sp-track state (format nil "~a~%" line)))
+        (sp-write state (format nil "~a~%" (grey line)) (format nil "~a~%" line)))))
+
+(defun sp-print-trace-line (state line &optional name)
   "LINE as a single trace line, cut to *TRACE-WIDTH*: a tool call or result
 is only previewed here, the tool history file has it in full."
-  (sp-print-grey-line state (cut-to-width line (trace-text-width))))
+  (sp-print-grey-line state (cut-to-width line (trace-text-width)) name))
 
-(defun sp-print-trace-text (state text)
+(defun sp-print-trace-text (state text &optional name)
   "TEXT as trace lines wrapped to *TRACE-WIDTH*, each behind the gutter: a
-subagent's narration is read in full, not previewed."
-  (dolist (line (wrap-to-width text (trace-text-width)))
-    (sp-print-grey-line state line)))
+subagent's narration is read in full, not previewed. NAME is coloured on the
+first line only, the one it starts."
+  (loop for line in (wrap-to-width text (trace-text-width))
+        for first = t then nil
+        do (sp-print-grey-line state line (and first name))))
 
 (defun sp-begin-trace-group (state)
   "Start a run of trace lines: apart from what precedes it on the terminal,
@@ -919,12 +993,12 @@ ended in the middle of."
                    (sp-end-trace-group state)
                    (sp-write-streamed state clean (thinking-delta-p d))
                    (finish-output))))
-             (trace-line (line)
+             (trace-line (line &optional subagent-name)
                (flush-text!)
                (if (sp-last-trace-p state)
                    (sp-ensure-line-start state)
                    (sp-begin-trace-group state))
-               (sp-print-trace-line state line)
+               (sp-print-trace-line state line subagent-name)
                (finish-output))
              (subagent-block (key name block)
                (let ((clean (strip-terminal-control-chars (gethash key block))))
@@ -933,37 +1007,38 @@ ended in the middle of."
                    (flush-text!)
                    (blank-line)
                    (sp-print-trace-text state
-                    (format nil "⤷ [~a] ~a" name clean))
+                    (format nil "⤷ [~a] ~a" name clean) name)
                    (finish-output))))
              (tool-use (name block)
                (sp-remember-call state block)
-               (record-tool-use name block)
-               (when *verbose*
-                 (destructuring-bind (headline &rest arg-lines) (format-tool-use block)
-                   (trace-line (format nil "⚒ ~@[[~a] ~]~a" name headline))
-                   (mapc #'trace-line arg-lines))))
+               (let ((spawned (spawned-subagent-name block)))
+                 (record-tool-use (sp-marked state name) block
+                                  (sp-marked state spawned
+                                             (tool-description block *tool-history-value-width*)))
+                 (when *verbose*
+                   (destructuring-bind (headline &rest arg-lines) (format-tool-use block)
+                     (trace-line (format nil "⚒ ~@[[~a] ~]~a" name headline) (or name spawned))
+                     (mapc #'trace-line arg-lines)))))
              (tool-result (name block)
                (let* ((id (gethash "tool_use_id" block))
                       (tool-name (or (gethash id (sp-tool-names state)) "tool"))
-                      (description (gethash id (sp-tool-descriptions state))))
-                 (record-tool-result name tool-name description block)
+                      (description (gethash id (sp-tool-descriptions state)))
+                      (spawned (gethash id (sp-subagent-names state))))
+                 (record-tool-result (sp-marked state name) tool-name
+                                     (sp-marked state spawned description) block)
                  (when (and *verbose*
                             (not (subagent-report-already-shown-p tool-name block)))
                    (destructuring-bind (headline &rest result-lines)
                        (format-tool-result tool-name description block)
-                     (trace-line (format nil "⤶ ~@[[~a] ~]~a" name headline))
+                     (trace-line (format nil "⤶ ~@[[~a] ~]~a" name headline) (or name spawned))
                      (mapc #'trace-line result-lines)))))
              (remember-subagent (block)
-               (when (subagent-spawning-tool-p (gethash "name" block))
-                 (let* ((input (gethash "input" block))
-                        (name
-                         (and (hash-table-p input)
-                              (or (gethash "description" input)
-                                  (gethash "subagent_type" input)))))
-                   (when name
-                     (setf (gethash (gethash "id" block)
-                                    (sp-subagent-names state))
-                             name)))))
+               (let ((name (spawned-subagent-name block)))
+                 (when name
+                   (sp-assign-subagent-color state name)
+                   (setf (gethash (gethash "id" block)
+                                  (sp-subagent-names state))
+                         name))))
              (subagent-name-of (event)
                (let ((parent (forwarded-subagent-id event)))
                  (and parent
