@@ -26,9 +26,10 @@
 
 (defconstant MEMORY-FILE "/agent/data/memory-agent.json")
 
-(defparameter *last-usage* nil
-  "The token usage the last model call reported, kept so USAGE can show
-what a turn cost. NIL until a call has been made.")
+(defparameter *turn-usage* nil
+  "The token usage of the last turn, summed over all its model calls with
+ADD-USAGE, kept so USAGE can show what the turn cost. NIL until a turn has
+run.")
 
 ;;; --- the tool: a Lisp REPL ---------------------------------------------
 
@@ -77,7 +78,7 @@ The answer is just (gethash \"content\" (car (last messages)))."
   (let* ((response (call-model messages))
          (message (ref response "choices" 0 "message"))
          (tool-calls (gethash "tool_calls" message)))
-    (setf *last-usage* (gethash "usage" response))
+    (setf *turn-usage* (add-usage *turn-usage* (gethash "usage" response)))
     (if (and tool-calls (plusp (length tool-calls)))
         (agent-loop (append messages
                             (list message)
@@ -94,22 +95,24 @@ The answer is just (gethash \"content\" (car (last messages)))."
 ;;; here, so this reports what a call cost, not what is left.
 
 (defun usage (&optional date)
-  "Report usage. The last model call's token counts come first, when there was
-one -- what that turn cost. OpenRouter exposes no account balance through
-this API, so there is nothing to add the way DeepSeek and OpenAI allow.
-DATE is accepted so (usage) is uniform across agents and ignored."
+  "Report usage. The last turn's token counts come first, summed over its
+model calls, when there was one -- what that turn cost. OpenRouter exposes
+no account balance through this API, so there is nothing to add the way
+DeepSeek and OpenAI allow. DATE is accepted so (usage) is uniform across
+agents and ignored."
   (declare (ignore date))
-  (openai-utils:print-usage-tokens *last-usage*))
+  (openai-utils:print-usage-tokens *turn-usage*))
 
 (defun run (prompt)
   (use)
   (set-status STATUS-THINKING)
+  (setf *turn-usage* nil)
   (let ((history (remember
                   (agent-loop
                    (append (recall)
                            (list (obj "role" "user" "content" prompt)))))))
     (print-answer (gethash "content" (car (last history))))
-    (print-run-footer *model* (openai-utils:format-usage-tokens *last-usage*))
+    (print-run-footer *model* (openai-utils:format-usage-tokens *turn-usage*))
 	(set-status STATUS-OK)))
 
 (defun use ()

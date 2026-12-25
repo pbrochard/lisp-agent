@@ -25,9 +25,10 @@
 
 (defparameter *models* nil)
 
-(defparameter *last-usage* nil
-  "The token usage the last model call reported, kept so USAGE can show
-what a turn cost. NIL until a call is made.")
+(defparameter *turn-usage* nil
+  "The token usage of the last turn, summed over all its model calls with
+ADD-USAGE, kept so USAGE can show what the turn cost. NIL until a turn has
+run.")
 
 (defconstant MEMORY-FILE "/agent/data/memory-chatgpt.json")
 
@@ -64,7 +65,7 @@ what a turn cost. NIL until a call is made.")
   (let* ((response (call-model messages))
          (message (ref response "choices" 0 "message"))
          (tool-calls (gethash "tool_calls" message)))
-    (setf *last-usage* (gethash "usage" response))
+    (setf *turn-usage* (add-usage *turn-usage* (gethash "usage" response)))
     (if (and tool-calls (plusp (length tool-calls)))
         (agent-loop (append messages
                             (list message)
@@ -79,13 +80,14 @@ what a turn cost. NIL until a call is made.")
 (defun run (prompt)
   (use)
   (set-status status-thinking)
+  (setf *turn-usage* nil)
   (let ((history
          (with-timing ((recorded-agent-name))
           (remember
            (agent-loop
             (append (recall) (list (obj "role" "user" "content" prompt))))))))
     (print-answer (message-text (car (last history))))
-    (print-run-footer *model* (openai-utils:format-usage-tokens *last-usage*))
+    (print-run-footer *model* (openai-utils:format-usage-tokens *turn-usage*))
     (set-status status-ok)))
 
 (defun use ()
@@ -130,9 +132,10 @@ with NUM -- switch to model number NUM. One entry point, like EFFORT."
 		   (format t "~&__________~%")))
 
 (defun usage (&optional date)
-  "Report this account's usage. The last model call's token counts come
-first, when there was one -- what that turn cost -- then GET-USAGE's
-account report: the provider's own balance, daily tokens or identity.
-DATE, a \"YYYY-MM-DD\" string, picks the day and defaults to today."
-  (openai-utils:print-usage-tokens *last-usage*)
+  "Report this account's usage. The last turn's token counts, summed over
+its model calls, come first, when there was one -- what that turn cost --
+then GET-USAGE's account report: the provider's own balance, daily tokens or
+identity. DATE, a \"YYYY-MM-DD\" string, picks the day and defaults to
+today."
+  (openai-utils:print-usage-tokens *turn-usage*)
   (openai-utils:get-usage :openai :date date))

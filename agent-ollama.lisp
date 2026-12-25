@@ -27,9 +27,10 @@
 
 (defconstant MEMORY-FILE "/agent/data/memory-ollama.json")
 
-(defparameter *last-usage* nil
-  "The token counts the last model call reported, kept so USAGE can show
-what a turn cost. NIL until a call has been made.")
+(defparameter *turn-usage* nil
+  "The token usage of the last turn, summed over all its model calls with
+ADD-USAGE, kept so USAGE can show what the turn cost. NIL until a turn has
+run.")
 
 ;;; --- the tool: a Lisp REPL ---------------------------------------------
 
@@ -66,6 +67,17 @@ what a turn cost. NIL until a call has been made.")
         "tools" *tools*)
    :read-timeout 100000))
 
+;;; --- token counts ------------------------------------------------------
+
+(defun token-counts (response)
+  "RESPONSE's token counts alone, so ADD-USAGE sums them over a turn without
+dragging along the reply's message and timings. Ollama puts them at the top
+level of its reply, not under a usage object."
+  (let ((counts (obj)))
+    (dolist (key '("prompt_eval_count" "eval_count") counts)
+      (let ((count (gethash key response)))
+        (when (numberp count) (setf (gethash key counts) count))))))
+
 ;;; --- the loop itself ----------------------------------------------------
 ;;; An agent is a recursive function over a growing list of messages.
 ;;; Base case: the model answers in words. Recursive case: it asks
@@ -76,7 +88,7 @@ what a turn cost. NIL until a call has been made.")
   (let* ((response (call-model messages))
          (message (gethash "message" response))
          (tool-calls (gethash "tool_calls" message)))
-    (setf *last-usage* response)
+    (setf *turn-usage* (add-usage *turn-usage* (token-counts response)))
     (if (and tool-calls (plusp (length tool-calls)))
         (agent-loop (append messages
                             (list message)
@@ -112,12 +124,12 @@ run reads the same whichever agent ran it."
           (when (and input output) (format s " (~a total)" (+ input output))))))))
 
 (defun usage (&optional date)
-  "Report usage. The last model call's token counts come first, when there was
-one -- what that turn cost. Ollama runs locally, so there is no account
-balance or billing to add. DATE is accepted so (usage) is uniform across
-agents and ignored."
+  "Report usage. The last turn's token counts come first, summed over its
+model calls, when there was one -- what that turn cost. Ollama runs locally,
+so there is no account balance or billing to add. DATE is accepted so
+(usage) is uniform across agents and ignored."
   (declare (ignore date))
-  (let ((line (format-ollama-tokens *last-usage*)))
+  (let ((line (format-ollama-tokens *turn-usage*)))
     (if line
         (format t "~&~a~%" (grey line))
         (format t "~&No model call yet in this session.~%"))))
@@ -126,13 +138,14 @@ agents and ignored."
 (defun run (prompt)
   (use)
   (set-status status-thinking)
+  (setf *turn-usage* nil)
   (let ((history
          (with-timing ((recorded-agent-name))
           (remember
            (agent-loop
             (append (recall) (list (obj "role" "user" "content" prompt))))))))
     (print-answer (final-text (car (last history))))
-    (print-run-footer *model* (format-ollama-tokens *last-usage*))
+    (print-run-footer *model* (format-ollama-tokens *turn-usage*))
     (set-status status-ok)))
 
 (defun use ()

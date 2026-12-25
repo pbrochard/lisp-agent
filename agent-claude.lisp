@@ -27,9 +27,10 @@
 
 (defparameter *models* nil)
 
-(defparameter *last-usage* nil
-  "The token usage the last model call reported, kept so USAGE can show
-what a turn cost. NIL until a call has been made.")
+(defparameter *turn-usage* nil
+  "The token usage of the last turn, summed over all its model calls with
+ADD-USAGE, kept so USAGE can show what the turn cost. NIL until a turn has
+run.")
 
 (defconstant MEMORY-FILE "/agent/data/memory-claude.json")
 
@@ -79,7 +80,7 @@ what a turn cost. NIL until a call has been made.")
          (tool-uses (remove-if-not
                      (lambda (b) (string= (gethash "type" b) "tool_use"))
                      (coerce content 'list))))
-    (setf *last-usage* (gethash "usage" response))
+    (setf *turn-usage* (add-usage *turn-usage* (gethash "usage" response)))
     (if tool-uses
         (agent-loop (append messages
                             (list assistant)
@@ -134,13 +135,13 @@ shown as zero."
     (when line (format t "~&~a~%" line))))
 
 (defun usage (&optional date)
-  "Report usage. The last model call's token counts come first, when there was
-one -- what that turn cost. A regular Claude API key cannot read the
-organization usage report (that needs an admin key), so there is no account
-balance to add the way the OpenAI-compatible agents do. DATE is accepted so
-(usage) is uniform across agents and ignored."
+  "Report usage. The last turn's token counts come first, summed over its
+model calls, when there was one -- what that turn cost. A regular Claude API
+key cannot read the organization usage report (that needs an admin key), so
+there is no account balance to add the way the OpenAI-compatible agents do.
+DATE is accepted so (usage) is uniform across agents and ignored."
   (declare (ignore date))
-  (let ((line (format-claude-tokens *last-usage*)))
+  (let ((line (format-claude-tokens *turn-usage*)))
     (if line
         (format t "~&~a~%" (grey line))
         (format t "~&No model call yet in this session.~%"))
@@ -150,13 +151,14 @@ balance to add the way the OpenAI-compatible agents do. DATE is accepted so
 (defun run (prompt)
   (use)
   (set-status status-thinking)
+  (setf *turn-usage* nil)
   (let ((history
          (with-timing ((recorded-agent-name))
           (remember
            (agent-loop
             (append (recall) (list (obj "role" "user" "content" prompt))))))))
     (print-answer (final-text (car (last history))))
-    (print-run-footer *model* (format-claude-tokens *last-usage*))
+    (print-run-footer *model* (format-claude-tokens *turn-usage*))
     (set-status status-ok)))
 
 (defun use ()

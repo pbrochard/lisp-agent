@@ -1,6 +1,6 @@
 (defpackage :utils
   (:use :cl :cl-ansi-text :sb-thread)
-  (:export #:grey #:colored #:obj #:hash-table-keys #:hash-table-values #:obj-to-string #:lisp-eval #:run-lisp-eval-tool #:lisp-eval-tool-name #:lisp-eval-tool-description #:lisp-eval-tool-parameters #:replace-all #:ref #:remove-prefix #:round-to-1-decimal #:format-count
+  (:export #:grey #:colored #:obj #:hash-table-keys #:hash-table-values #:obj-to-string #:lisp-eval #:run-lisp-eval-tool #:lisp-eval-tool-name #:lisp-eval-tool-description #:lisp-eval-tool-parameters #:replace-all #:ref #:add-usage #:remove-prefix #:round-to-1-decimal #:format-count
            #:with-timing #:format-timing #:reset-timings #:report-timings
            #:plain-text #:make-log-tee-stream #:flush-log-tee-stream #:print-secondary #:print-terminal-and-log
            #:print-rule #:*log-rule* #:begin-log-fence #:end-log-fence #:*log-fence*
@@ -170,6 +170,35 @@ counts in its /context report."
               (string (gethash key acc))
               (integer (aref acc key))))
           keys :initial-value table))
+;;; --- token usage of a turn -------------------------------------------------
+;;; A turn that runs tools calls the model once per round, and each call is
+;;; billed for the whole history it resends, so what a turn cost is the sum
+;;; of its calls' usage, not the last one's. Every provider reports usage in
+;;; its own shape; summing it field by field keeps that shape, so each
+;;; agent's own formatter reads the total as it reads a single reply.
+
+(defun add-usage (total usage)
+  "A new usage object: TOTAL with USAGE added field by field. Numbers are
+summed, nested objects summed the same way, and any other value taken from
+USAGE. Missing or null values in USAGE leave TOTAL's alone, and a USAGE that
+is not an object (NIL, or a JSON null) returns TOTAL unchanged. TOTAL may be
+NIL, for the first call of a turn."
+  (if (not (hash-table-p usage))
+      total
+      (let ((sum (make-hash-table :test #'equal)))
+        (when (hash-table-p total)
+          (maphash (lambda (key value) (setf (gethash key sum) value)) total))
+        (maphash (lambda (key value)
+                   (let ((old (gethash key sum)))
+                     (cond ((or (null value) (eq value :null)))
+                           ((numberp value)
+                            (setf (gethash key sum) (+ (if (numberp old) old 0) value)))
+                           ((hash-table-p value)
+                            (setf (gethash key sum) (add-usage old value)))
+                           (t (setf (gethash key sum) value)))))
+                 usage)
+        sum)))
+
 ;;; --- timing ----------------------------------------------------------------
 ;;; Measure how long each agent's model work takes, per invocation, so the
 ;;; cost of a RUN can be compared across agent types. The agent type is passed

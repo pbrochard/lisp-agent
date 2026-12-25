@@ -144,7 +144,7 @@ code."
 ;;; responses answer what one call cost, and that is the same shape on all
 ;;; three providers: prompt/completion/total tokens, with the cache and
 ;;; reasoning sub-counts present only when the model reports them. Each
-;;; agent keeps the last response's usage in *LAST-USAGE* and prints it here.
+;;; agent sums its turn's usage in *TURN-USAGE* with ADD-USAGE and prints it here.
 
 (defun usage-token-counts (usage)
   "USAGE's token fields as a plist of :INPUT, :OUTPUT, :TOTAL, :CACHED and

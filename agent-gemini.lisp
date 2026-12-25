@@ -26,9 +26,10 @@
 
 (defparameter *models* nil)
 
-(defparameter *last-usage* nil
-  "The token usage the last model call reported, kept so USAGE can show
-what a turn cost. NIL until a call has been made.")
+(defparameter *turn-usage* nil
+  "The token usage of the last turn, summed over all its model calls with
+ADD-USAGE, kept so USAGE can show what the turn cost. NIL until a turn has
+run.")
 
 (defconstant MEMORY-FILE "/agent/data/memory-gemini.json")
 
@@ -75,7 +76,7 @@ what a turn cost. NIL until a call has been made.")
          (calls (loop for p across (gethash "parts" message)
                       for fc = (gethash "functionCall" p)
                       when fc collect fc)))
-    (setf *last-usage* (gethash "usageMetadata" response))
+    (setf *turn-usage* (add-usage *turn-usage* (gethash "usageMetadata" response)))
     (if calls
         (agent-loop (append contents
                             (list message)
@@ -125,13 +126,13 @@ shown as zero."
     (when line (format t "~&~a~%" line))))
 
 (defun usage (&optional date)
-  "Report usage. The last model call's token counts come first, when there was
-one -- what that turn cost. Gemini exposes no account balance or usage over
-the API for an API key, so there is no GET-USAGE report to add the way the
-OpenAI-compatible agents do. DATE is accepted so (usage) is uniform across
-agents and ignored."
+  "Report usage. The last turn's token counts come first, summed over its
+model calls, when there was one -- what that turn cost. Gemini exposes no
+account balance or usage over the API for an API key, so there is no
+GET-USAGE report to add the way the OpenAI-compatible agents do. DATE is
+accepted so (usage) is uniform across agents and ignored."
   (declare (ignore date))
-  (let ((line (format-gemini-tokens *last-usage*)))
+  (let ((line (format-gemini-tokens *turn-usage*)))
     (if line
         (format t "~&~a~%" (grey line))
         (format t "~&No model call yet in this session.~%"))
@@ -141,6 +142,7 @@ agents and ignored."
 (defun run (prompt)
   (use)
   (set-status status-thinking)
+  (setf *turn-usage* nil)
   (let ((history
          (with-timing ((recorded-agent-name))
           (remember
@@ -150,7 +152,7 @@ agents and ignored."
                      (obj "role" "user" "parts"
                       (vector (obj "text" prompt))))))))))
     (print-answer (final-text (car (last history))))
-    (print-run-footer *model* (format-gemini-tokens *last-usage*))
+    (print-run-footer *model* (format-gemini-tokens *turn-usage*))
     (set-status status-ok)))
 
 (defun use ()
