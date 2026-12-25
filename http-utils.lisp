@@ -28,13 +28,16 @@
 ;;; stay in each agent; the plumbing lives here.
 
 (defun http-post-json (url headers body &key read-timeout)
-  "POST BODY as JSON to URL with HTTP HEADERS; return the parsed JSON response.
-READ-TIMEOUT, when given, is passed through to DEXADOR."
-  (shasht:read-json
-   (apply #'dex:post url
-          :headers headers
-          :content (shasht:write-json body nil)
-          (when read-timeout (list :read-timeout read-timeout)))))
+  "POST BODY as JSON to URL with HTTP HEADERS; return the parsed JSON response,
+and as a second value the response's headers, a hash table keyed by
+lower-case name. READ-TIMEOUT, when given, is passed through to DEXADOR."
+  (multiple-value-bind (content status response-headers)
+      (apply #'dex:post url
+             :headers headers
+             :content (shasht:write-json body nil)
+             (when read-timeout (list :read-timeout read-timeout)))
+    (declare (ignore status))
+    (values (shasht:read-json content) response-headers)))
 
 (defun http-get-json (url &key headers)
   "GET URL with HTTP HEADERS; return the parsed JSON response."

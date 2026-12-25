@@ -37,6 +37,22 @@ run.")
   "Thaura's API price for input tokens, from thaura.ai/api-platform
 (2026-12-25). No discount is documented for cached input.")
 
+(defparameter *rate-limit* nil
+  "What the last reply said of this key's rate limit, a plist of :LIMIT,
+:REMAINING (requests a minute) and :RESET (seconds until the minute
+restarts), any of them NIL when absent. NIL until a call is made.")
+
+(defparameter *rate-limit-warning-threshold* 10
+  "Show the requests left in a turn's footer once they are this few or fewer.")
+
+(defparameter *rate-limit-retries* 3
+  "How many times a call refused for its rate limit (429) or by an overloaded
+server (503) is retried, after the wait the reply asks for, before the
+error is let through.")
+
+(defparameter *default-retry-wait* 10
+  "Seconds to wait before a retry when the refusal gives no Retry-After.")
+
 (defparameter *output-usd-per-million-tokens* 2.00
   "Thaura's API price for output tokens, from thaura.ai/api-platform
 (2026-12-25). The model's hidden thinking is not billed.")
@@ -53,9 +69,51 @@ run.")
              "description" (lisp-eval-tool-description)
              "parameters" (lisp-eval-tool-parameters)))))
 
+;;; --- rate limit ------------------------------------------------------------
+;;; Thaura allows 60 requests a minute per key, chat and transcription
+;;; together, and an agent loop makes one per tool round. Each reply says
+;;; how many are left; a refused call says how long to wait.
+
+(defun header-seconds (headers name)
+  "The whole number of seconds at the start of header NAME, as in \"42\" or
+\"42s\", or NIL when the header is absent or starts otherwise."
+  (let ((value (and headers (gethash name headers))))
+    (and (stringp value) (parse-integer value :junk-allowed t))))
+
+(defun record-rate-limit (headers)
+  (setf *rate-limit*
+        (list :limit (header-seconds headers "x-ratelimit-limit-requests")
+              :remaining (header-seconds headers "x-ratelimit-remaining-requests")
+              :reset (header-seconds headers "x-ratelimit-reset-requests"))))
+
+(defun retryable-refusal-p (condition)
+  "True when CONDITION is a refusal worth retrying: 429 for the rate limit,
+503 for an overloaded server. A 402 (balance too low) is not."
+  (member (dex:response-status condition) '(429 503)))
+
+(defun wait-before-retry (condition attempt)
+  "Sleep as long as CONDITION's Retry-After asks, saying so on the terminal."
+  (let ((seconds (or (header-seconds (dex:response-headers condition) "retry-after")
+                     *default-retry-wait*)))
+    (format t "~&~a~%"
+            (grey (format nil "Thaura refused the call (~a~:[~;, rate limit~]): waiting ~a s, retry ~a of ~a"
+                          (dex:response-status condition)
+                          (= 429 (dex:response-status condition))
+                          seconds attempt *rate-limit-retries*)))
+    (sleep seconds)))
+
+(defun format-rate-limit (&key always)
+  "The requests left this minute as one line, or NIL when unknown -- and,
+unless ALWAYS, when more than *RATE-LIMIT-WARNING-THRESHOLD* are left."
+  (destructuring-bind (&key limit remaining reset) *rate-limit*
+    (when (and remaining (or always (<= remaining *rate-limit-warning-threshold*)))
+      (format nil "Rate limit: ~a~@[ of ~a~] requests left this minute~@[, resets in ~a s~]"
+              remaining limit reset))))
+
 ;;; --- talking to the model ----------------------------------------------
 
-(defun call-model (messages)
+(defun post-chat-completion (messages)
+  "POST MESSAGES to Thaura; return the parsed reply and its headers."
   (http-post-json
    *endpoint*
    '(("content-type" . "application/json"))
@@ -67,6 +125,21 @@ run.")
    ;; Thaura always thinks before it answers, so a reply can take minutes:
    ;; wait as long as keyproxy's own proxy_read_timeout.
    :read-timeout 300000))
+
+(defun call-model (messages &optional (attempt 1))
+  "Thaura's reply to MESSAGES, retried after the wait it asks for when it
+refuses the call for the rate limit or an overload, so a long tool loop
+slows down instead of losing its turn. Records the rate limit it reports."
+  (multiple-value-bind (response headers)
+      (handler-case (post-chat-completion messages)
+        (dex:http-request-failed (condition)
+          (unless (and (retryable-refusal-p condition)
+                       (<= attempt *rate-limit-retries*))
+            (error condition))
+          (wait-before-retry condition attempt)
+          (return-from call-model (call-model messages (1+ attempt)))))
+    (record-rate-limit headers)
+    response))
 
 ;;; --- token usage and cost -----------------------------------------------
 ;;; Thaura's balance can only be read in its web app, but each reply reports
@@ -127,7 +200,9 @@ run.")
            (agent-loop
             (append (recall) (list (obj "role" "user" "content" prompt))))))))
     (print-answer (message-text (car (last history))))
-    (print-run-footer *model* (format-usage-cost *turn-usage* "this turn"))
+    (print-run-footer *model*
+                      (format-usage-cost *turn-usage* "this turn")
+                      (format-rate-limit))
     (set-status status-ok)))
 
 (defun use ()
@@ -173,8 +248,8 @@ with NUM -- switch to model number NUM. One entry point, like EFFORT."
 
 (defun usage (&optional date)
   "Report what the last turn and this session cost: tokens and US dollars,
-computed from the replies' token counts and Thaura's published prices.
-Thaura exposes no balance or usage endpoint for an API key, only its
+computed from the replies' token counts and Thaura's published prices,
+then the requests left this minute as the last reply reported. Thaura exposes no balance or usage endpoint for an API key, only its
 Settings -> API keys page. DATE is accepted so (usage) is uniform across
 agents and ignored."
   (declare (ignore date))
@@ -182,6 +257,7 @@ agents and ignored."
         (session (format-usage-cost *session-usage* "this session")))
     (if (or turn session)
         (format t "~&~@[~a~%~]~@[~a~%~]" turn session)
-        (format t "~&No model call yet.~%")))
+        (format t "~&No model call yet.~%"))
+    (format t "~@[~a~%~]" (format-rate-limit :always t)))
   (format t "~&(Balance: Settings -> API keys on thaura.ai; Thaura exposes none over the API.)~%")
   (values))
