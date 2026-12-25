@@ -52,7 +52,7 @@ run.")
          (result (if (string= name "lisp-eval")
                      (lisp-eval (gethash "form" args))
                      (format nil "ERROR: unknown tool ~a" name))))
-    (format t "~&  ⤷ ~a~&    => ~a~%" (grey (gethash "form" args)) (grey result))
+    (print-tool-trace (gethash "form" args) result)
     (obj "role" "tool"
          "tool_call_id" (gethash "id" tool-call)
          "content" result)))

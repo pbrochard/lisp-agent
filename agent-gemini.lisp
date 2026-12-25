@@ -50,7 +50,7 @@ run.")
          (result (run-lisp-eval-tool name args))
          (fr (obj "name" name "response" (obj "result" result))))
     (when id (setf (gethash "id" fr) id))
-    (format t "~&  ⤷ ~a~&    => ~a~%" (grey (gethash "form" args)) (grey result))
+    (print-tool-trace (gethash "form" args) result)
     (obj "functionResponse" fr)))
 
 ;;; --- talking to the model ----------------------------------------------

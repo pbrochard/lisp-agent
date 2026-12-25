@@ -1,6 +1,6 @@
 (defpackage :utils
   (:use :cl :cl-ansi-text :sb-thread)
-  (:export #:grey #:colored #:obj #:hash-table-keys #:hash-table-values #:obj-to-string #:lisp-eval #:run-lisp-eval-tool #:lisp-eval-tool-name #:lisp-eval-tool-description #:lisp-eval-tool-parameters #:replace-all #:ref #:add-usage #:remove-prefix #:round-to-1-decimal #:format-count
+  (:export #:grey #:colored #:obj #:hash-table-keys #:hash-table-values #:obj-to-string #:lisp-eval #:run-lisp-eval-tool #:lisp-eval-tool-name #:lisp-eval-tool-description #:lisp-eval-tool-parameters #:replace-all #:ref #:add-usage #:without-backquotes #:cut-to-width #:print-tool-trace #:remove-prefix #:round-to-1-decimal #:format-count
            #:with-timing #:format-timing #:reset-timings #:report-timings
            #:plain-text #:make-log-tee-stream #:flush-log-tee-stream #:print-secondary #:print-terminal-and-log
            #:print-rule #:*log-rule* #:begin-log-fence #:end-log-fence #:*log-fence*
@@ -75,11 +75,34 @@ rather than complaining, so read it on first use -- it costs ~50ms."
 			 obj)))
 
 ;;; --- the tool: a Lisp REPL ---------------------------------------------
-(defun lisp-eval (form-string)
-  "The agent's hands. Read a form, eval it, print what came back."
+(defparameter *tool-output-limit* 20000
+  "The most characters of what a form prints that LISP-EVAL hands back to
+the model, so a form dumping a large file does not flood its context.")
+
+(defun eval-form-string (form-string)
+  "FORM-STRING read and evaluated, its value printed, or the error it raised."
   (handler-case
       (format nil "~s" (eval (read-from-string form-string)))
     (error (e) (format nil "ERROR: ~a" e))))
+
+(defun lisp-eval (form-string)
+  "The agent's hands. Read a form, eval it, print what came back. What the
+form prints is captured rather than let through to the terminal, and so to
+the session log, where it ran unbounded and unfenced: the model gets it
+above the value, cut to *TOOL-OUTPUT-LIMIT* characters, and the terminal
+only the few lines PRINT-TOOL-TRACE shows."
+  (let* ((value nil)
+         (output (with-output-to-string (out)
+                   (let ((*standard-output* out)
+                         (*error-output* out)
+                         (*trace-output* out))
+                     (setf value (eval-form-string form-string))))))
+    (if (zerop (length output))
+        value
+        (format nil "Printed output:~%~a~@[~%... (cut, ~a characters in all)~]~%Returned value: ~a"
+                (subseq output 0 (min (length output) *tool-output-limit*))
+                (and (> (length output) *tool-output-limit*) (length output))
+                value))))
 
 
 ;;; --- the tool, shared across agents ------------------------------------
@@ -523,3 +546,67 @@ in the session log, right under what precedes it."
   (print-terminal-and-log terminal-text (format nil "~a~%" *log-rule*) stream)
   (when (typep stream 'log-tee-stream)
     (setf (tee-log-last stream) :rule)))
+
+;;; --- the tool call on the terminal and in the session log ----------------
+;;; A form and its result can run to hundreds of lines, and the terminal is
+;;; copied to session.md: each call shows a few lines of both, in a fenced
+;;; block of the log, with no backquote a markdown viewer could pair with the
+;;; log's fences. The model still gets the result in full.
+
+(defparameter *backquote-lookalike* #\MODIFIER_LETTER_GRAVE_ACCENT
+  "What a trace line or a tool history entry shows instead of a backquote.")
+
+(defun without-backquotes (line)
+  "LINE with its backquotes replaced by a lookalike. A trace line or a
+history body is cut at any width, so its backquotes come unpaired, and a
+markdown highlighter following the file as it grows (batcat in
+follow-claude-tools.sh, session.md's viewer) takes them for the start of
+inline code or the end of the fenced block, colouring everything after them
+wrongly. Built with MAP rather than SUBSTITUTE, which keeps LINE's type: the
+lookalike does not fit in the BASE-STRING that FORMAT NIL makes of plain
+ASCII."
+  (map 'string (lambda (ch) (if (char= ch #\`) *backquote-lookalike* ch)) line))
+
+(defun cut-to-width (line width)
+  "LINE cut to WIDTH characters, the last one an ellipsis when it was longer."
+  (if (> (length line) width)
+      (concatenate 'string (subseq line 0 (1- width)) "…")
+      line))
+
+(defparameter *tool-trace-lines* 3
+  "The most lines of a tool call's form, and of its result, the trace shows.")
+
+(defparameter *tool-trace-width* 100
+  "The most characters a tool trace line takes, its indentation included.")
+
+(defun preview-lines (text)
+  "TEXT's lines without control characters or backquotes, at most
+*TOOL-TRACE-LINES* of them: past that, the first ones, a line counting those
+left out, and the last one, which for a result is the value returned."
+  (let* ((lines (uiop:split-string
+                 (string-trim '(#\Newline #\Space)
+                              (without-backquotes (plain-text (remove #\Return (substitute #\Space #\Tab text)))))
+                 :separator '(#\Newline)))
+         (hidden (- (length lines) *tool-trace-lines*)))
+    (if (plusp hidden)
+        (append (subseq lines 0 (1- *tool-trace-lines*))
+                (list (format nil "... (~a more line~:p)" (1+ hidden))
+                      (car (last lines))))
+        lines)))
+
+(defun trace-block (first-prefix prefix text)
+  "TEXT's preview lines, the first behind FIRST-PREFIX and the others behind
+PREFIX, each cut to *TOOL-TRACE-WIDTH*."
+  (loop for line in (preview-lines text)
+        for lead = first-prefix then prefix
+        collect (cut-to-width (concatenate 'string lead line) *tool-trace-width*)))
+
+(defun print-tool-trace (form result)
+  "Show a tool call: a few lines of FORM, then of RESULT, greyed, in their own
+fenced block of the session log."
+  (begin-log-fence *standard-output*)
+  (fresh-line)
+  (dolist (line (append (trace-block "  ⤷ " "    " (princ-to-string form))
+                        (trace-block "    => " "       " (princ-to-string result))))
+    (format t "~a~%" (grey line)))
+  (end-log-fence *standard-output*))

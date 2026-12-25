@@ -583,20 +583,6 @@ string or names nothing recognised."
         (t (cdr (assoc (file-extension-of name) *language-by-extension*
                        :test #'equal)))))))
 
-(defparameter *backquote-lookalike* #\MODIFIER_LETTER_GRAVE_ACCENT
-  "What a trace line or a tool history entry shows instead of a backquote.")
-
-(defun without-backquotes (line)
-  "LINE with its backquotes replaced by a lookalike. A trace line or a
-history body is cut at any width, so its backquotes come unpaired, and a
-markdown highlighter following the file as it grows (batcat in
-follow-claude-tools.sh, session.md's viewer) takes them for the start of
-inline code or the end of the fenced block, colouring everything after them
-wrongly. Built with MAP rather than SUBSTITUTE, which keeps LINE's type: the
-lookalike does not fit in the BASE-STRING that FORMAT NIL makes of plain
-ASCII."
-  (map 'string (lambda (ch) (if (char= ch #\`) *backquote-lookalike* ch)) line))
-
 (defun fenced (lines &optional language)
   "LINES as a markdown fenced code block, tagged with LANGUAGE when one is
 known. Fenced rather than indented because an indented block may not
@@ -850,12 +836,6 @@ a session still fits when it shares a split screen with another.")
 (defun trace-text-width ()
   "What a trace line has room for after *TRACE-GUTTER*."
   (- *trace-width* (length *trace-gutter*)))
-
-(defun cut-to-width (line width)
-  "LINE cut to WIDTH characters, the last one an ellipsis when it was longer."
-  (if (> (length line) width)
-      (concatenate 'string (subseq line 0 (1- width)) "…")
-      line))
 
 (defun wrap-words (text width)
   "TEXT, a single line, broken at its spaces into lines of at most WIDTH

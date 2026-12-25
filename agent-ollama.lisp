@@ -48,7 +48,7 @@ run.")
          (name (gethash "name" fn))
          (args (gethash "arguments" fn))
          (result (run-lisp-eval-tool name args)))
-    (format t "~&  ⤷ ~a~&    => ~a~%" (grey (gethash "form" args)) (grey result))
+    (print-tool-trace (gethash "form" args) result)
     (obj "role" "tool"
          "tool_name" name
          "content" result)))
