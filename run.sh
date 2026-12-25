@@ -184,6 +184,7 @@ API_KEY_GEMINI=$(gpg -d ~/.authinfo.gpg 2> /dev/null | awk '/^machine generative
 API_KEY_OPENROUTER=$(gpg -d ~/.authinfo.gpg 2> /dev/null | awk '/^machine openrouter.ai/ {print $6}')
 API_KEY_DEEPSEEK=$(gpg -d ~/.authinfo.gpg 2> /dev/null | awk '/^machine api.deepseek.com/ {print $6}')
 API_KEY_MISTRAL=$(gpg -d ~/.authinfo.gpg 2> /dev/null | awk '/^machine api.mistral.ai/ {print $6}')
+API_KEY_THAURA=$(gpg -d ~/.authinfo.gpg 2> /dev/null | awk '/^machine backend.thaura.ai/ {print $6}')
 # Long-lived token from `claude setup-token`, for agent-claudecode.lisp (subscription auth, no API key).
 CLAUDE_CODE_OAUTH_TOKEN=$(gpg -d ~/.authinfo.gpg 2> /dev/null | awk '/^machine claude-code/ {print $6}')
 API_KEY_OPENAI=$(gpg -d ~/.authinfo.gpg 2> /dev/null | awk '/^machine api.openai.com/ {print $6}')
@@ -198,7 +199,7 @@ mkdir -p "$(pwd)/home"
 # only in keyproxy: lisp-agent's code only ever calls $KEYPROXY_URL, never a
 # provider host directly, so keyproxy is the sole holder of real credentials
 # regardless of lisp-agent's own network access. See
-# keyproxy/nginx.conf.template for the six pinned upstream hosts.
+# keyproxy/nginx.conf.template for the seven pinned upstream hosts.
 #
 # lisp-agent keeps normal internet access on this network (as it always
 # has) -- eval shelling out to lynx/curl/git is an intended capability, not
@@ -228,6 +229,7 @@ docker run -d --name "$KEYPROXY" \
 	   -e API_KEY_CLAUDE=$API_KEY_CLAUDE \
 	   -e API_KEY_DEEPSEEK=$API_KEY_DEEPSEEK \
 	   -e API_KEY_MISTRAL=$API_KEY_MISTRAL \
+	   -e API_KEY_THAURA=$API_KEY_THAURA \
 	   -e API_KEY_OPENAI=$API_KEY_OPENAI \
 	   keyproxy:latest > /dev/null
 

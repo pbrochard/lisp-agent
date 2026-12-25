@@ -59,6 +59,12 @@ server {
         proxy_pass https://api.mistral.ai/;
     }
 
+    location /thaura/ {
+        proxy_set_header Authorization "Bearer $API_KEY_THAURA";
+        proxy_set_header Host backend.thaura.ai;
+        proxy_pass https://backend.thaura.ai/;
+    }
+
     location /openai/ {
         proxy_set_header Authorization "Bearer $API_KEY_OPENAI";
         proxy_set_header Host api.openai.com;

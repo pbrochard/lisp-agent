@@ -11,6 +11,7 @@
 (load "agent-ollama.lisp")
 (load "agent-deepseek.lisp")
 (load "agent-mistral.lisp")
+(load "agent-thaura.lisp")
 (load "agent-chatgpt.lisp")
 
 ;; Come back up on the agent last selected with USE, or claudecode

@@ -127,7 +127,7 @@ says which agent it came up on. Returns the package now current."
 ;; before any agent package exists, so the reader would choke on a
 ;; package-qualified symbol at load time. FIND-PACKAGE/FIND-SYMBOL resolve
 ;; by name at call time instead, once everything is actually loaded.
-(defparameter *agent-packages* '("AGENT-CLAUDE" "AGENT-GEMINI" "AGENT-OLLAMA" "AGENT-CLAUDECODE" "AGENT-DEEPSEEK" "AGENT-MISTRAL" "AGENT-CHATGPT"))
+(defparameter *agent-packages* '("AGENT-CLAUDE" "AGENT-GEMINI" "AGENT-OLLAMA" "AGENT-CLAUDECODE" "AGENT-DEEPSEEK" "AGENT-MISTRAL" "AGENT-THAURA" "AGENT-CHATGPT"))
 
 ;;; --- help ---------------------------------------------------------------
 ;;; A short catalogue of what you can type at the REPL: first the commands
@@ -144,6 +144,7 @@ says which agent it came up on. Returns the package now current."
     ("AGENT-CLAUDECODE" . "Drives the `claude` CLI (subscription auth)")
     ("AGENT-DEEPSEEK"   . "DeepSeek API")
     ("AGENT-MISTRAL"    . "Mistral API")
+    ("AGENT-THAURA"     . "Thaura API")
     ("AGENT-CHATGPT"    . "OpenAI API"))
   "One line about what each agent talks to, keyed by package name.")
 
