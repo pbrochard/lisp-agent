@@ -25,9 +25,21 @@
 
 (defparameter *models* nil)
 
-(defparameter *last-usage* nil
-  "The token usage the last model call reported, kept so USAGE can show
-what a turn cost. NIL until a call is made.")
+(defparameter *turn-usage* nil
+  "The token usage of the last turn, summed over all its model calls with
+ADD-USAGE, kept so USAGE can show what the turn cost. NIL until a turn has
+run.")
+
+(defparameter *session-usage* nil
+  "The token usage of every turn since this agent was loaded, summed.")
+
+(defparameter *input-usd-per-million-tokens* 0.50
+  "Thaura's API price for input tokens, from thaura.ai/api-platform
+(2026-12-25). No discount is documented for cached input.")
+
+(defparameter *output-usd-per-million-tokens* 2.00
+  "Thaura's API price for output tokens, from thaura.ai/api-platform
+(2026-12-25). The model's hidden thinking is not billed.")
 
 (defconstant MEMORY-FILE "/agent/data/memory-thaura.json")
 
@@ -56,6 +68,33 @@ what a turn cost. NIL until a call is made.")
    ;; wait as long as keyproxy's own proxy_read_timeout.
    :read-timeout 300000))
 
+;;; --- token usage and cost -----------------------------------------------
+;;; Thaura's balance can only be read in its web app, but each reply reports
+;;; its exact token counts and the prices are published, so what a turn and
+;;; a session cost is computed here.
+
+(defun token-count (usage key)
+  "USAGE's count under KEY, 0 when absent."
+  (let ((value (and usage (gethash key usage))))
+    (if (numberp value) value 0)))
+
+(defun record-usage (usage)
+  "Add one model call's USAGE to the current turn and to the session."
+  (setf *turn-usage* (add-usage *turn-usage* usage)
+        *session-usage* (add-usage *session-usage* usage)))
+
+(defun usage-cost (usage)
+  "What USAGE's tokens cost in US dollars, at Thaura's published prices."
+  (/ (+ (* (token-count usage "prompt_tokens") *input-usd-per-million-tokens*)
+        (* (token-count usage "completion_tokens") *output-usd-per-million-tokens*))
+     1000000))
+
+(defun format-usage-cost (usage label)
+  "USAGE's tokens and cost as one line ending with LABEL, or NIL without usage."
+  (let ((tokens (format-usage-tokens usage)))
+    (when tokens
+      (format nil "~a, $~,4f ~a" tokens (usage-cost usage) label))))
+
 ;;; --- the loop itself ----------------------------------------------------
 ;;; An agent is a recursive function over a growing list of messages.
 ;;; Base case: the model answers in words. Recursive case: it asks
@@ -66,7 +105,7 @@ what a turn cost. NIL until a call is made.")
   (let* ((response (call-model messages))
          (message (ref response "choices" 0 "message"))
          (tool-calls (gethash "tool_calls" message)))
-    (setf *last-usage* (gethash "usage" response))
+    (record-usage (gethash "usage" response))
     (if (and tool-calls (not (eq tool-calls :null)) (plusp (length tool-calls)))
         (agent-loop (append messages
                             (list message)
@@ -81,13 +120,14 @@ what a turn cost. NIL until a call is made.")
 (defun run (prompt)
   (use)
   (set-status status-thinking)
+  (setf *turn-usage* nil)
   (let ((history
          (with-timing ((recorded-agent-name))
           (remember
            (agent-loop
             (append (recall) (list (obj "role" "user" "content" prompt))))))))
     (print-answer (message-text (car (last history))))
-    (print-run-footer *model* (openai-utils:format-usage-tokens *last-usage*))
+    (print-run-footer *model* (format-usage-cost *turn-usage* "this turn"))
     (set-status status-ok)))
 
 (defun use ()
@@ -132,10 +172,16 @@ with NUM -- switch to model number NUM. One entry point, like EFFORT."
 		   (format t "~&__________~%")))
 
 (defun usage (&optional date)
-  "Report this account's usage: the last model call's token counts, when
-there was one. Thaura exposes no balance or usage endpoint for an API key,
-only its Settings -> API keys page. DATE is accepted so (usage) is uniform
-across agents and ignored."
+  "Report what the last turn and this session cost: tokens and US dollars,
+computed from the replies' token counts and Thaura's published prices.
+Thaura exposes no balance or usage endpoint for an API key, only its
+Settings -> API keys page. DATE is accepted so (usage) is uniform across
+agents and ignored."
   (declare (ignore date))
-  (openai-utils:print-usage-tokens *last-usage*)
-  (format t "~&(Thaura exposes no balance or usage over the API: see Settings -> API keys on thaura.ai.)~%"))
+  (let ((turn (format-usage-cost *turn-usage* "last turn"))
+        (session (format-usage-cost *session-usage* "this session")))
+    (if (or turn session)
+        (format t "~&~@[~a~%~]~@[~a~%~]" turn session)
+        (format t "~&No model call yet.~%")))
+  (format t "~&(Balance: Settings -> API keys on thaura.ai; Thaura exposes none over the API.)~%")
+  (values))
