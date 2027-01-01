@@ -3,8 +3,9 @@
 # Print the status of every running session on one line, for a status bar:
 #   LISP_AGENT_STATUS=$(/path/to/lisp-agent/agent-status.sh [--pango|--status2d])
 # The main session's status comes as is, a named one's with its name inside
-# the brackets ([second:AI:...]). run.sh moves a session's data dir away on exit, so only
-# running sessions show up.
+# the brackets ([second:AI:...]). Only the first line of a status file is shown,
+# the others are for recall-session-status (common.lisp). run.sh moves a
+# session's data dir away on exit, so only running sessions show up.
 #
 # Colors, one per session, idle or thinking:
 #   --pango     <span foreground='#...'>...</span>, for swaybar with `pango_markup enabled`
@@ -53,7 +54,7 @@ STATUSES=()
 for STATUS_FILE in data/status data-*/status; do
 	[ -f "$STATUS_FILE" ] || continue
 	DATA_DIR=${STATUS_FILE%/status}
-	STATUS=$(cat "$STATUS_FILE")
+	STATUS=$(head -n 1 "$STATUS_FILE")
 	if [ "$DATA_DIR" != data ]; then
 		STATUS="[${DATA_DIR#data-}:${STATUS#[}"
 	fi

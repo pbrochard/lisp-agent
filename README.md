@@ -30,7 +30,18 @@ To share work between sessions:
 - `(handoff "topic")` has the current agent write where its work stands to `~/src/claude-files/handoffs/topic.md`; in the other session, `(pickup "topic")` takes it over, and `(pickup)` lists the notes.
 - `(cc:fork "NAME")` makes the next run of this session continue a copy of session NAME's conversation (`"main"` for the main session, or a session id), through the CLI's `--fork-session`, without touching NAME's conversation. `(cc:sessions)` lists the conversation each session resumes.
 
-Each session writes what its agent is doing to its `data*/status`. `./agent-status.sh` prints the status of every running session on one line, the main session's as is and a named one's with its name inside the brackets, e.g. `[AI:claudecode:opus] [second:AI:mistral:large thinking...]`; a session that has exited no longer shows, since `run.sh` moves its data directory to `data-history/`. `(purpose "Work on KPI")`, or `(pu "KPI")` for short, adds what the session works on to its status, `[AI:claudecode:opus:Work on KPI]`; `(purpose "")` clears it and `(purpose)` returns it. It is kept in the session's `data*/purpose`, so it survives a reload and comes back with `./run.sh -r`. To show it in a dwm or sway status bar, call it from the bar's script (adapt the path to your checkout):
+Each session writes what its agent is doing to its `data*/status`. `./agent-status.sh` prints the status of every running session on one line, the main session's as is and a named one's with its name inside the brackets, e.g. `[AI:claudecode:opus] [second:AI:mistral:large thinking...]`; a session that has exited no longer shows, since `run.sh` moves its data directory to `data-history/`. `(purpose "Work on KPI")`, or `(pu "KPI")` for short, adds what the session works on to its status, `[AI:claudecode:opus:Work on KPI]`; `(purpose "")` clears it and `(purpose)` returns it. It is kept in the session's `data*/purpose`, so it survives a reload and comes back with `./run.sh -r`.
+
+Under that first line, the only one `agent-status.sh` shows, the status file keeps the working directory, the model and the effort, one per line. `(recall-session-status)` puts a session resumed with `./run.sh -r` back on them. Call it from your `~/startup.lisp` (`home/startup.lisp`); it returns `NIL` when there is nothing to recall, so a new session can get your defaults instead:
+
+```lisp
+(unless (common:recall-session-status)
+  (cc:model 1)
+  (cc:effort 3)
+  (common:cd "~/src"))
+```
+
+To show the status in a dwm or sway status bar, call it from the bar's script (adapt the path to your checkout):
 
 ```sh
 LISP_AGENT_STATUS=$(~/src/lisp-agent/agent-status.sh)

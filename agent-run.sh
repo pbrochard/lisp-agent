@@ -4,14 +4,9 @@ STATUS_FILE="/agent/data/status"
 
 export PATH="/home/user/.local/bin:$PATH"
 
-function finish {
-    rm -f $STATUS_FILE
-    exit $1
-}
-trap 'finish $?' EXIT
-
-
-echo "[AI]" > $STATUS_FILE
+# Left in place on exit, and not overwritten here: recall-session-status
+# (common.lisp) reads it when run.sh -r resumes the session.
+[ -f "$STATUS_FILE" ] || echo "[AI]" > "$STATUS_FILE"
 
 run_sbcl () {
     /agent/prepare-sbcl.sh

@@ -3,7 +3,7 @@
   (:export #:SYSTEM-PROMPT #:*CURRENT-RUN-FN* #:*current-model* #:*MEMORY-FILE* #:*SYSTEM-MESSAGE* #:SEP #:PRINT-SEP #:RECALL
 		   #:REMEMBER #:FORGET-MEM #:FORGET-ALL #:BASH #:CD #:LS #:SET-STATUS #:STATUS-THINKING #:STATUS-OK #:print-model-ids #:model-id
 		   #:RVI #:*SESSION-LOG* #:GET-PROMPT #:EP #:RP #:P #:ENP #:NP #:R #:HELP #:REMEMBER-AGENT #:RECALL-AGENT #:USE-RECORDED-AGENT #:RECORDED-AGENT-NAME #:TIMINGS #:PRINT-RUN-FOOTER #:PRINT-ANSWER #:*SECTION-SEP* #:SESSION-NAME
-		   #:HANDOFF #:PICKUP #:PURPOSE #:PU)
+		   #:HANDOFF #:PICKUP #:PURPOSE #:PU #:RECALL-SESSION-STATUS)
   (:nicknames :c :co))
 
 (in-package :common)
@@ -168,7 +168,8 @@ says which agent it came up on. Returns the package now current."
      ("usage"   . "report this account's usage: cost, balance or tokens")
      ("handoff" . "have the agent write where its work stands, for another session: (handoff \"topic\")")
      ("pickup"  . "take over a handoff note: (pickup \"topic\"), or list the notes: (pickup)")
-     ("purpose" . "show what this session works on in its status: (purpose \"Work on KPI\"), (pu \"KPI\") for short, (purpose \"\") to clear"))
+     ("purpose" . "show what this session works on in its status: (purpose \"Work on KPI\"), (pu \"KPI\") for short, (purpose \"\") to clear")
+     ("recall-session-status" . "go back to the directory, model and effort the session was left with"))
     ("Timing"
      ("timings"        . "shortcut for report-timings")
      ("report-timings" . "how long each agent type's last run took: wall and cpu")
@@ -302,11 +303,6 @@ agent-claudecode's own session file alongside its memory."
 (defun bash ()
   (sb-ext:run-program "/bin/bash" nil :output t :input t :search t))
 
-(defun cd (&optional path)
-  (when path
-	(chdir path))
-  (getcwd))
-
 (defun ls ()
   (sb-ext:run-program "/bin/ls" '("-p") :output t :input nil :search nil)
   (getcwd))
@@ -419,12 +415,19 @@ line the prompt is typed on, right under it.")
     (write-session-log (format nil "~a~a" (subseq content 0 (last-prompt-slot-start content)) *empty-prompt-slot*)
                        :if-exists :supersede)))
 
+(defun recorded-agent-symbol (name)
+  "The symbol called NAME in the recorded agent's package, or NIL."
+  (let ((package (or (recall-agent) (find-package "AGENT-CLAUDECODE"))))
+    (and package (find-symbol name package))))
+
+(defparameter *default-effort* "default"
+  "What an agent's effort reads as while it is unset.")
+
 (defun recorded-agent-effort ()
-  "The effort of the recorded agent: its *EFFORT*, \"default\" while unset,
-or NIL for an agent without an effort setting."
-  (let* ((package (or (recall-agent) (find-package "AGENT-CLAUDECODE")))
-         (effort (and package (find-symbol "*EFFORT*" package))))
-    (and effort (boundp effort) (or (symbol-value effort) "default"))))
+  "The effort of the recorded agent: its *EFFORT*, *DEFAULT-EFFORT* while
+unset, or NIL for an agent without an effort setting."
+  (let ((effort (recorded-agent-symbol "*EFFORT*")))
+    (and effort (boundp effort) (or (symbol-value effort) *default-effort*))))
 
 (defparameter *main-session* "main"
   "The name of the session run.sh starts when given none.")
@@ -618,13 +621,24 @@ right under the notes."
   (print-terminal-and-log (format nil "~a ~a:~a~%" SEP (grey (recorded-agent-name)) (grey model)) ""))
 
 ;;; --- status and purpose ------------------------------------------------------
-;;; The status file is what agent-status.sh shows in a status bar. PURPOSE
+;;; The first line of the status file is what agent-status.sh shows in a status
+;;; bar. The next ones are for RECALL-SESSION-STATUS: the working directory, the
+;;; model, and the effort for an agent that has one. PURPOSE
 ;;; adds what the session works on to it, and is kept in a file of the data
 ;;; directory, so a reload or run.sh -r comes back with it.
 
 (defparameter *purpose-file*
   (pathname (or (uiop:getenv "AGENT_PURPOSE") "/agent/data/purpose"))
   "Where the purpose set with PURPOSE is kept.")
+
+(defparameter *status-file*
+  (pathname (or (uiop:getenv "AGENT_STATUS") "/agent/data/status"))
+  "Where SET-STATUS writes.")
+
+;; Read while this file loads: the first USE, right after, overwrites it.
+(defparameter *left-status*
+  (and (probe-file *status-file*) (uiop:read-file-lines *status-file*))
+  "The lines of the status file as the session was left.")
 
 (defparameter *last-status* STATUS-OK
   "The status SET-STATUS wrote last, so PURPOSE can rewrite it with the new purpose.")
@@ -642,10 +656,46 @@ right under the notes."
 
 (defun set-status (status)
   (setf *last-status* status)
-  (with-open-file (out "/agent/data/status" :direction :output :if-exists :supersede)
-	(format out "[AI:~a:~a~@[:~a~]~a]" (recorded-agent-name) *current-model*
+  (with-open-file (out *status-file* :direction :output :if-exists :supersede)
+	(format out "[AI:~a:~a~@[:~a~]~a]~%" (recorded-agent-name) *current-model*
 	        (let ((purpose (recall-purpose))) (and (plusp (length purpose)) purpose))
-	        status)))
+	        status)
+	(format out "~a~%~a~%~@[~a~%~]" (native-namestring (getcwd)) *current-model* (recorded-agent-effort))))
+
+(defun cd (&optional path)
+  (when path
+	(chdir path)
+	(set-status *last-status*))
+  (getcwd))
+
+(defun status-of-recorded-agent-p (status-line)
+  (string-prefix-p (format nil "[AI:~a:" (recorded-agent-name)) status-line))
+
+(defun recall-directory (directory)
+  (if (directory-exists-p (ensure-directory-pathname directory))
+      (cd directory)
+      (format t "~&~a no longer exists, staying in ~a~%" directory (getcwd))))
+
+(defun recall-model (model effort)
+  "Put the recorded agent back on MODEL and EFFORT, by name."
+  (setf (symbol-value (recorded-agent-symbol "*MODEL*")) model)
+  (when (and effort (recorded-agent-effort))
+    (setf (symbol-value (recorded-agent-symbol "*EFFORT*"))
+          (if (string= effort *default-effort*) nil effort)))
+  (funcall (recorded-agent-symbol "USE")))
+
+(defun recall-session-status ()
+  "Go back to the directory, model and effort the session was left with, and
+print them. Meant for ~/startup.lisp. Returns NIL, changing nothing, when there
+is nothing to recall: a new session, or another agent selected since."
+  (destructuring-bind (&optional status directory model effort &rest ignored) *left-status*
+    (declare (ignore ignored))
+    (when (and model (status-of-recorded-agent-p status))
+      (recall-directory directory)
+      (recall-model model effort)
+      (format t "~&Recalled ~a:~a~@[ ~a~] in ~a~%"
+              (recorded-agent-name) *current-model* (recorded-agent-effort) (getcwd))
+      t)))
 
 (defun purpose (&optional text)
   "Show what this session works on in its status, [AI:agent:model:TEXT]:
