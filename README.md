@@ -32,7 +32,7 @@ To share work between sessions:
 
 Each session writes what its agent is doing to its `data*/status`. `./agent-status.sh` prints the status of every running session on one line, the main session's as is and a named one's with its name inside the brackets, e.g. `[AI:claudecode:opus] [second:AI:mistral:large thinking...]`; a session that has exited no longer shows, since `run.sh` moves its data directory to `data-history/`. `(purpose "Work on KPI")`, or `(pu "KPI")` for short, adds what the session works on to its status, `[AI:claudecode:opus:Work on KPI]`; `(purpose "")` clears it and `(purpose)` returns it. It is kept in the session's `data*/purpose`, so it survives a reload and comes back with `./run.sh -r`.
 
-Under that first line, the only one `agent-status.sh` shows, the status file keeps the working directory, the model and the effort, one per line. `(recall-session-status)` puts a session resumed with `./run.sh -r` back on them. Call it from your `~/startup.lisp` (`home/startup.lisp`); it returns `NIL` when there is nothing to recall, so a new session can get your defaults instead:
+Under that first line, the only one `agent-status.sh` shows, the status file keeps the working directory, the model and the effort, one per line. `(recall-session-status)` puts the session back on them: after `./run.sh -r`, and also in a new session, since `run.sh` then copies the `status` and `agent` files this name was last left with into its empty data directory, without the conversation. Call it from your `~/startup.lisp` (`home/startup.lisp`); it returns `NIL` when there is nothing to recall, so a name that never ran can get your defaults instead:
 
 ```lisp
 (unless (common:recall-session-status)

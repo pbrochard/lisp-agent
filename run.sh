@@ -165,6 +165,15 @@ resume_last_data() {
 	mv "$LAST" "$DATA_DIR" && rm "$RESUME_FROM" || exit 1
 }
 
+# A new session starts on the agent, model, effort and directory this name was
+# left with: recall-session-status (common.lisp) reads them from these two
+# files. Data left over in $DATA_DIR by an unclean exit is newer, and kept.
+carry_over_last_settings() {
+	[ ! -e "$DATA_DIR/status" ] || return 0
+	[ -f "$LAST_DATA/status" ] && [ -f "$LAST_DATA/agent" ] || return 0
+	cp "$LAST_DATA/status" "$LAST_DATA/agent" "$DATA_DIR/"
+}
+
 if [ -n "$RESUME" ]; then
 	[ -z "$NEW_SESSION" ] || refuse_existing_new_session
 	resume_last_data
@@ -174,6 +183,7 @@ else
 fi
 
 mkdir -p "$DATA_DIR"
+[ -n "$RESUME" ] || carry_over_last_settings
 DATA_PATH=$(ls -ld "$DATA_DIR" | awk '{print $9, $10, $11}')
 echo "Running session $SESSION ($CONTAINER) in: $DATA_PATH"
 
