@@ -463,6 +463,11 @@ YYYY-MM-DD HH:MM."
          (string= shape (map 'string (lambda (c) (if (digit-char-p c) #\0 c))
                              (subseq line 0 (length shape)))))))
 
+(defun prompt-directory-line ()
+  "The line between the header and the marker: the directory the prompt will
+run in."
+  (format nil "~a~a" *prompt-header-prefix* (native-namestring (getcwd))))
+
 (defun previous-line-start (content start)
   "Where the line before the one starting at START begins in CONTENT, or
 NIL when that line is the first."
@@ -473,31 +478,40 @@ NIL when that line is the first."
 (defun line-at (content start)
   (subseq content start (or (position #\Newline content :start start) (length content))))
 
+(defun header-line-start (content marker-start)
+  "Where the header line of the marker starting at MARKER-START starts in
+CONTENT, above the directory line, or right above the marker in a log written
+before that line. NIL in a log written before headers."
+  (let* ((above (previous-line-start content marker-start))
+         (two-above (and above (previous-line-start content above))))
+    (find-if (lambda (start) (and start (prompt-header-p (line-at content start))))
+             (list above two-above))))
+
 (defun last-entry-start (content marker-end)
   "Where the entry of the marker ending at MARKER-END starts in CONTENT: at
 the top of its box, at its header line in a log written before boxes, or at
 the marker itself in a log written before headers."
   (let* ((marker-start (- marker-end (length *prompt-marker*) 1))
-         (header-start (previous-line-start content marker-start))
+         (header-start (header-line-start content marker-start))
          (box-start (and header-start (previous-line-start content header-start))))
-    (cond ((not (and header-start (prompt-header-p (line-at content header-start)))) marker-start)
+    (cond ((not header-start) marker-start)
           ((and box-start (string= *prompt-box-top* (line-at content box-start))) box-start)
           (t header-start))))
 
 (defun open-prompt-slot ()
-  "Leave the log ending with a header line and a marker line boxed between
-a top and a bottom line, then the empty slot the next prompt is typed in. The
-last entry is reused while nothing was written under its marker, so skipped
-prompts don't pile markers up, with its header written again, so it never
-shows a stale time or model."
+  "Leave the log ending with a header line, a directory line and a marker line
+boxed between a top and a bottom line, then the empty slot the next prompt is
+typed in. The last entry is reused while nothing was written under its marker,
+so skipped prompts don't pile markers up, with its header and directory
+written again, so it never shows a stale time, model or directory."
   (let* ((content (read-session-log))
          (marker-end (last-marker-end content))
          (kept (if (and marker-end (blank-p (subseq content (prompt-slot-start content marker-end))))
                    (subseq content 0 (last-entry-start content marker-end))
                    content)))
-    (write-session-log (format nil "~a~a~a~%~a~%~a~%~a~%~a"
-                               kept (entry-separation kept) *prompt-box-top* (prompt-header) *prompt-marker*
-                               *prompt-box-bottom* *empty-prompt-slot*)
+    (write-session-log (format nil "~a~a~a~%~a~%~a~%~a~%~a~%~a"
+                               kept (entry-separation kept) *prompt-box-top* (prompt-header) (prompt-directory-line)
+                               *prompt-marker* *prompt-box-bottom* *empty-prompt-slot*)
                        :if-exists :supersede)))
 
 (defun log-prompt (prompt)
