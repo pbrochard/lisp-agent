@@ -16,9 +16,9 @@
 ;;;;
 ;;;; Tool history: every tool the CLI runs -- with its arguments and a
 ;;;; preview of its result -- is written to /agent/data/claudecode-tools.md
-;;;; as the turn happens, whether or not the verbose trace is on. Each
-;;;; (run ...) that used tools is closed by a rule, and the file is only
-;;;; emptied by (forget).
+;;;; as the turn happens, whether or not the verbose trace is on, between the
+;;;; prompt and the response of its (run ...). Each run is closed by a rule,
+;;;; and the file is only emptied by (forget).
 ;;;;
 ;;;; Memory: Claude Code keeps its own session transcript on disk. We only
 ;;;; remember the session id between runs so --resume picks the same
@@ -505,6 +505,14 @@ tools not to sit above the next one's."
   (with-tool-history (out :if-exists :supersede)
     (format out "# Claude Code tool history~%~%Run started ~a.~%~%"
             (tool-history-time +date-and-clock-format+))))
+
+(defun append-exchange-to-tool-history (title text)
+  "Write TEXT, a prompt or the response to it, under its own headline. It is
+not fenced: a response is markdown already."
+  (when (and text (plusp (length text)))
+    (append-tool-history (format nil "`~a` **~a**~%~%~a"
+                                 (tool-history-time) title
+                                 (strip-terminal-control-chars text)))))
 
 (defun split-lines (string)
   "STRING's lines, each right-trimmed, with leading and trailing blank lines
@@ -1350,7 +1358,12 @@ rate-limit payload of its own, hence *LAST-RATE-LIMIT*."
   (multiple-value-bind (on-event flush-remaining-output) (make-stream-printer)
     (multiple-value-bind (text session-id cost rate-limit usage)
         (with-timing ((recorded-agent-name))
-          (unwind-protect (call-claude prompt on-event :persist t)
+          (unwind-protect
+               (progn
+                 (append-exchange-to-tool-history "Prompt" prompt)
+                 (let ((reply (multiple-value-list (call-claude prompt on-event :persist t))))
+                   (append-exchange-to-tool-history "Response" (first reply))
+                   (values-list reply)))
             (end-tool-history-run)))
       (funcall flush-remaining-output)
       (unless session-id
