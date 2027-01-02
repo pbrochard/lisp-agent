@@ -21,7 +21,7 @@
 (in-package :agent-deepseek)
 
 (defparameter *endpoint* (proxy-url "deepseek/chat/completions"))
-(defparameter *model* "deepseek-chat")
+(defparameter *model* "deepseek-flash")
 
 (defparameter *models* nil)
 
