@@ -77,8 +77,30 @@ and model that ends the run before."
   (pathname (or (uiop:getenv "AGENT_STATE") "/agent/data/agent"))
   "Where the name of the last agent selected with USE is kept.")
 
+(defparameter *session-log*
+  (pathname (or (uiop:getenv "AGENT_SESSION_LOG") "/agent/data/session.md")))
+
+(defparameter *current-log-name* "current-log"
+  "The symlink follow-claude-tools.sh follows, next to the session log.")
+
+(defun agent-log-name (package-name)
+  "The name of the file PACKAGE-NAME's tool calls are written in: its own
+TOOLS-FILE when it has one, otherwise the session log."
+  (let ((tools-file (find-symbol "TOOLS-FILE" package-name)))
+    (file-namestring (if (and tools-file (boundp tools-file))
+                         (symbol-value tools-file)
+                         *session-log*))))
+
+;; A relative target, so the link also resolves on the host, where the data
+;; directory has another path.
+(defun link-current-log (package-name)
+  (uiop:run-program (list "ln" "-sfn" (agent-log-name package-name)
+                          (format nil "~a~a" (directory-namestring *session-log*)
+                                  *current-log-name*))))
+
 (defun remember-agent (package-name)
   "Record PACKAGE-NAME as the current agent. Called by each agent's USE."
+  (link-current-log package-name)
   (with-open-file (out *agent-file* :direction :output :if-exists :supersede
                                    :if-does-not-exist :create)
     (format out "~a~%" package-name)))
@@ -313,9 +335,6 @@ agent-claudecode's own session file alongside its memory."
 ;;; write the next prompt under the last marker in vi, its run is appended,
 ;;; and vi opens again. run.sh moves data/ aside on exit, so each container
 ;;; session starts a fresh log.
-
-(defparameter *session-log*
-  (pathname (or (uiop:getenv "AGENT_SESSION_LOG") "/agent/data/session.md")))
 
 (defparameter *prompt-marker*
   "# >>>>>>>>>> prompt -- :wq run | :q skip | :cq or !q leave"
