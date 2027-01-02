@@ -21,9 +21,10 @@
 (in-package :agent-claude)
 
 (defparameter *endpoint* (proxy-url "anthropic/v1/messages"))
-(defparameter *model* "claude-sonnet-5")
+(defparameter *model* "claude-sonnet-5-6")
 (defparameter *max-tokens* 4096)
 (defparameter *api-version* "2023-06-01")
+(defparameter *fallback-beta* "server-side-fallback-2026-07-01")
 
 (defparameter *models* nil)
 
@@ -58,14 +59,25 @@ run.")
   (http-post-json
    *endpoint*
    `(("anthropic-version" . ,*api-version*)
+     ("anthropic-beta" . ,*fallback-beta*)
      ("content-type" . "application/json"))
    (obj "model" *model*
         "max_tokens" *max-tokens*
+        "fallbacks" "default"
         "cache_control" (obj "type" "ephemeral")
         "system" system-prompt
         "messages" (coerce messages 'vector)
         "tools" *tools*)
    :read-timeout 120000))
+
+(defun signal-refusal (response)
+  "An error when RESPONSE is a refusal, the fallback models having declined
+too. It leaves the turn out of memory: a refused reply can be empty or hold a
+half-written tool call, neither of which can be sent back."
+  (when (equal (gethash "stop_reason" response) "refusal")
+    (let* ((details (gethash "stop_details" response))
+           (category (and (hash-table-p details) (gethash "category" details))))
+      (error "Claude declined this request~@[ (~a)~]." (and (stringp category) category)))))
 
 ;;; --- the loop itself ----------------------------------------------------
 ;;; An agent is a recursive function over a growing list of messages.
@@ -75,7 +87,7 @@ run.")
 (defun agent-loop (messages)
   "Returns the complete message history, final answer included."
   (let* ((response (call-model messages))
-         (content (gethash "content" response))
+         (content (progn (signal-refusal response) (gethash "content" response)))
          (assistant (obj "role" "assistant" "content" content))
          (tool-uses (remove-if-not
                      (lambda (b) (string= (gethash "type" b) "tool_use"))
