@@ -21,7 +21,7 @@
 (in-package :agent-gemini)
 
 (defparameter *endpoint* (proxy-url "gemini/v1beta/models/"))
-(defparameter *model* "gemini-3.8-flash")
+(defparameter *model* "gemini-4-hydrogen")
 ;;(defparameter *model* "gemini-3.1-pro-preview")
 
 (defparameter *models* nil)
