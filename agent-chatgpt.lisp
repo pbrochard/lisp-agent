@@ -20,8 +20,8 @@
 
 (in-package :agent-chatgpt)
 
-(defparameter *endpoint* (proxy-url "openai/v1/chat/completions"))
-(defparameter *model* "gpt-5.5")
+(defparameter *endpoint* (proxy-url "openai/v1/responses"))
+(defparameter *model* "gpt-6.2-sol")
 
 (defparameter *models* nil)
 
@@ -37,40 +37,68 @@ run.")
 (defparameter *tools*
   (vector
    (obj "type" "function"
-        "function"
-        (obj "name" (lisp-eval-tool-name)
-             "description" (lisp-eval-tool-description)
-             "parameters" (lisp-eval-tool-parameters)))))
+        "name" (lisp-eval-tool-name)
+        "description" (lisp-eval-tool-description)
+        "parameters" (lisp-eval-tool-parameters)
+        "strict" nil)))
+
+(defun item-type-p (type item)
+  (equal (gethash "type" item) type))
+
+(defun execute-function-call (call)
+  "Turn one function_call item from the model into its function_call_output."
+  (let* ((args (shasht:read-json (gethash "arguments" call)))
+         (result (run-lisp-eval-tool (gethash "name" call) args)))
+    (print-tool-trace (gethash "form" args) result)
+    (obj "type" "function_call_output"
+         "call_id" (gethash "call_id" call)
+         "output" result)))
 
 ;;; --- talking to the model ----------------------------------------------
+;;; The Responses API, not Chat Completions: the latter refuses function tools
+;;; on a reasoning model. With "store" false OpenAI keeps nothing, so the
+;;; model's reasoning comes back encrypted, to be resent with the history.
 
-(defun call-model (messages)
+(defun call-model (items)
   (http-post-json
    *endpoint*
    '(("content-type" . "application/json"))
    (obj "model" *model*
-        "messages" (coerce (cons (obj "role" "system" "content" system-prompt)
-                                 messages)
-                           'vector)
-        "tools" *tools*)
+        "instructions" system-prompt
+        "input" (coerce items 'vector)
+        "tools" *tools*
+        "store" nil
+        "include" (vector "reasoning.encrypted_content"))
    :read-timeout 120000))
 
 ;;; --- the loop itself ----------------------------------------------------
-;;; An agent is a recursive function over a growing list of messages.
+;;; An agent is a recursive function over a growing list of items.
 ;;; Base case: the model answers in words. Recursive case: it asks
 ;;; for tools, we run them, and recur with the enriched history.
 
-(defun agent-loop (messages)
-  "Returns the complete message history, final answer included."
-  (let* ((response (call-model messages))
-         (message (ref response "choices" 0 "message"))
-         (tool-calls (gethash "tool_calls" message)))
+(defun agent-loop (items)
+  "Returns the complete item history, final answer included."
+  (let* ((response (call-model items))
+         (output (coerce (gethash "output" response) 'list))
+         (calls (remove-if-not (lambda (item) (item-type-p "function_call" item)) output)))
     (setf *turn-usage* (add-usage *turn-usage* (gethash "usage" response)))
-    (if (and tool-calls (plusp (length tool-calls)))
-        (agent-loop (append messages
-                            (list message)
-                            (map 'list #'execute tool-calls)))
-        (append messages (list message)))))
+    (if calls
+        (agent-loop (append items output (mapcar #'execute-function-call calls)))
+        (append items output))))
+
+(defun answer-item-p (item)
+  (or (item-type-p "reasoning" item)
+      (equal (gethash "role" item) "assistant")))
+
+(defun final-text (history)
+  "The answer closing HISTORY: the text, or refusal, of the assistant messages
+after the last prompt or tool output."
+  (with-output-to-string (out)
+    (loop for item in (nreverse (loop for item in (reverse history)
+                                      while (answer-item-p item) collect item))
+          when (item-type-p "message" item)
+            do (loop for part across (gethash "content" item)
+                     do (write-string (or (gethash "text" part) (gethash "refusal" part) "") out)))))
 
 ;;; --- entry point ------------------------------------------------------------
 
@@ -86,7 +114,7 @@ run.")
           (remember
            (agent-loop
             (append (recall) (list (obj "role" "user" "content" prompt))))))))
-    (print-answer (message-text (car (last history))))
+    (print-answer (final-text history))
     (print-run-footer *model* (openai-utils:format-usage-tokens *turn-usage*))
     (set-status status-ok)))
 

@@ -141,21 +141,24 @@ code."
 
 ;;; --- per-call token counts -------------------------------------------
 ;;; The account endpoints above answer what an account has spent; the model
-;;; responses answer what one call cost, and that is the same shape on all
-;;; three providers: prompt/completion/total tokens, with the cache and
-;;; reasoning sub-counts present only when the model reports them. Each
+;;; responses answer what one call cost: input, output and total tokens, with
+;;; the cache and reasoning sub-counts present only when the model reports
+;;; them. Each
 ;;; agent sums its turn's usage in *TURN-USAGE* with ADD-USAGE and prints it here.
 
 (defun usage-token-counts (usage)
   "USAGE's token fields as a plist of :INPUT, :OUTPUT, :TOTAL, :CACHED and
 :REASONING, any of which is NIL when the provider did not report it. The
 OpenAI-compatible spelling is prompt_tokens/completion_tokens/total_tokens,
-with the cache and reasoning counts nested under the *_details objects."
+and input_tokens/output_tokens on OpenAI's Responses API, with the cache and
+reasoning counts nested under the *_details objects."
   (when usage
-    (let ((prompt-details (gethash "prompt_tokens_details" usage))
-          (completion-details (gethash "completion_tokens_details" usage)))
-      (list :input (gethash "prompt_tokens" usage)
-            :output (gethash "completion_tokens" usage)
+    (let ((prompt-details (or (gethash "prompt_tokens_details" usage)
+                              (gethash "input_tokens_details" usage)))
+          (completion-details (or (gethash "completion_tokens_details" usage)
+                                  (gethash "output_tokens_details" usage))))
+      (list :input (or (gethash "prompt_tokens" usage) (gethash "input_tokens" usage))
+            :output (or (gethash "completion_tokens" usage) (gethash "output_tokens" usage))
             :total (gethash "total_tokens" usage)
             :cached (and prompt-details (gethash "cached_tokens" prompt-details))
             :reasoning (and completion-details
